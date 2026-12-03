@@ -7,31 +7,26 @@ export interface CachedSkuInfo {
   available_qty: number;
 }
 
-export const SAME_SKU_COOLDOWN_MS = 1200;
+export const SAME_SKU_COOLDOWN_MS = 2000;
 
 export class FrameDeduplicator {
-  private lastSku: string | null = null;
-  private lastTime = 0;
+  private lastSeenBySku = new Map<string, number>();
 
   shouldAccept(rawCode: string, now = Date.now()): boolean {
     const normalized = normalizeScannedSku(rawCode);
     if (!normalized) return false;
 
-    if (
-      this.lastSku === normalized &&
-      now - this.lastTime < SAME_SKU_COOLDOWN_MS
-    ) {
+    const lastTime = this.lastSeenBySku.get(normalized);
+    if (lastTime !== undefined && now - lastTime < SAME_SKU_COOLDOWN_MS) {
       return false;
     }
 
-    this.lastSku = normalized;
-    this.lastTime = now;
+    this.lastSeenBySku.set(normalized, now);
     return true;
   }
 
   reset() {
-    this.lastSku = null;
-    this.lastTime = 0;
+    this.lastSeenBySku.clear();
   }
 }
 

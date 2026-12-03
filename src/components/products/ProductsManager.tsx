@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Archive, CheckCircle2, Plus, Printer, Trash2, X } from "lucide-react";
+import { Archive, CheckCircle2, Pencil, Plus, Printer, Trash2, X } from "lucide-react";
+import { BulkSizePicker, type GeneratedVariantDraft } from "./BulkSizePicker";
 
 interface VariantRow {
   id: string;
@@ -44,6 +45,10 @@ export function ProductsManager({
   const [products, setProducts] = useState<ProductRow[]>(initialProducts);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [addSkuForProduct, setAddSkuForProduct] = useState<ProductRow | null>(null);
+  const [editingVariant, setEditingVariant] = useState<{
+    productName: string;
+    variant: VariantRow;
+  } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,15 +56,17 @@ export function ProductsManager({
   const [productCode, setProductCode] = useState("");
   const [productName, setProductName] = useState("");
   const [category, setCategory] = useState("");
-  const [variants, setVariants] = useState<VariantDraft[]>([
-    { sku: "", color: "", size: "", min_stock_threshold: 10 },
-  ]);
+  const [variants, setVariants] = useState<VariantDraft[]>([]);
 
-  // Add Variant Form state
-  const [newSku, setNewSku] = useState("");
-  const [newColor, setNewColor] = useState("");
-  const [newSize, setNewSize] = useState("");
-  const [newMinStock, setNewMinStock] = useState(10);
+  // Add Variants to existing product state (supports bulk!)
+  const [addVariantsList, setAddVariantsList] = useState<VariantDraft[]>([]);
+
+  // Edit Variant Form state
+  const [editSku, setEditSku] = useState("");
+  const [editColor, setEditColor] = useState("");
+  const [editSize, setEditSize] = useState("");
+  const [editMinStock, setEditMinStock] = useState(10);
+  const [editIsActive, setEditIsActive] = useState(true);
 
   async function refreshProducts() {
     const res = await fetch("/api/products");
@@ -71,6 +78,10 @@ export function ProductsManager({
 
   async function handleCreateProduct(e: React.FormEvent) {
     e.preventDefault();
+    if (variants.length === 0) {
+      setError("Tambahkan minimal 1 varian SKU terlebih dahulu.");
+      return;
+    }
     setError(null);
     setSaving(true);
 
@@ -94,16 +105,20 @@ export function ProductsManager({
       setProductCode("");
       setProductName("");
       setCategory("");
-      setVariants([{ sku: "", color: "", size: "", min_stock_threshold: 10 }]);
+      setVariants([]);
       await refreshProducts();
     } finally {
       setSaving(false);
     }
   }
 
-  async function handleAddVariant(e: React.FormEvent) {
+  async function handleAddVariants(e: React.FormEvent) {
     e.preventDefault();
     if (!addSkuForProduct) return;
+    if (addVariantsList.length === 0) {
+      setError("Pilih minimal 1 ukuran atau tambah baris varian.");
+      return;
+    }
     setError(null);
     setSaving(true);
 
@@ -113,10 +128,7 @@ export function ProductsManager({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           product_id: addSkuForProduct.id,
-          sku: newSku,
-          color: newColor,
-          size: newSize,
-          min_stock_threshold: newMinStock,
+          variants: addVariantsList,
         }),
       });
       const json = await res.json();
@@ -125,10 +137,48 @@ export function ProductsManager({
         return;
       }
       setAddSkuForProduct(null);
-      setNewSku("");
-      setNewColor("");
-      setNewSize("");
-      setNewMinStock(10);
+      setAddVariantsList([]);
+      await refreshProducts();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function openEditModal(productName: string, variant: VariantRow) {
+    setError(null);
+    setEditingVariant({ productName, variant });
+    setEditSku(variant.sku);
+    setEditColor(variant.color);
+    setEditSize(variant.size);
+    setEditMinStock(variant.min_stock_threshold);
+    setEditIsActive(variant.is_active);
+  }
+
+  async function handleUpdateVariant(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingVariant) return;
+    setError(null);
+    setSaving(true);
+
+    try {
+      const res = await fetch("/api/variants", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingVariant.variant.id,
+          sku: editSku,
+          color: editColor,
+          size: editSize,
+          min_stock_threshold: editMinStock,
+          is_active: editIsActive,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error ?? "Gagal memperbarui varian SKU");
+        return;
+      }
+      setEditingVariant(null);
       await refreshProducts();
     } finally {
       setSaving(false);
@@ -202,6 +252,7 @@ export function ProductsManager({
                 <button
                   onClick={() => {
                     setError(null);
+                    setAddVariantsList([]);
                     setAddSkuForProduct(product);
                   }}
                   className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
@@ -220,6 +271,9 @@ export function ProductsManager({
                       <th className="text-left font-medium px-5 py-2.5">Size</th>
                       <th className="text-right font-medium px-5 py-2.5">
                         Available
+                      </th>
+                      <th className="text-right font-medium px-5 py-2.5">
+                        Min. Stok
                       </th>
                       <th className="text-left font-medium px-5 py-2.5">
                         Status
@@ -245,6 +299,9 @@ export function ProductsManager({
                         <td className="px-5 py-3 text-right font-medium text-slate-900">
                           {getQty(v.inventory_balances)} pcs
                         </td>
+                        <td className="px-5 py-3 text-right text-xs text-slate-500">
+                          {v.min_stock_threshold} pcs
+                        </td>
                         <td className="px-5 py-3">
                           {v.is_active ? (
                             <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
@@ -258,7 +315,14 @@ export function ProductsManager({
                             </span>
                           )}
                         </td>
-                        <td className="px-5 py-3 text-right space-x-2">
+                        <td className="px-5 py-3 text-right whitespace-nowrap space-x-1.5">
+                          <button
+                            onClick={() => openEditModal(product.name, v)}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 hover:text-slate-900 px-2 py-1 rounded border border-slate-200"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Edit
+                          </button>
                           <Link
                             href={`/products/qr-labels?sku=${encodeURIComponent(
                               v.sku
@@ -347,10 +411,18 @@ export function ProductsManager({
                 />
               </div>
 
+              <BulkSizePicker
+                productCode={productCode || productName}
+                existingVariants={variants}
+                onAddVariants={(items: GeneratedVariantDraft[]) =>
+                  setVariants((prev) => [...prev, ...items])
+                }
+              />
+
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-semibold text-slate-700 uppercase">
-                    Daftar Varian / SKU
+                    Daftar Varian / SKU ({variants.length})
                   </label>
                   <button
                     type="button"
@@ -362,61 +434,67 @@ export function ProductsManager({
                     }
                     className="text-xs font-medium text-slate-700 hover:text-slate-900"
                   >
-                    + Baris Varian
+                    + Baris Manual
                   </button>
                 </div>
 
-                {variants.map((v, idx) => (
-                  <div
-                    key={idx}
-                    className="grid grid-cols-12 gap-2 items-center bg-slate-50 p-2 rounded-lg"
-                  >
-                    <input
-                      required
-                      placeholder="SKU (TS-BLK-L)"
-                      value={v.sku}
-                      onChange={(e) => {
-                        const next = [...variants];
-                        next[idx].sku = e.target.value;
-                        setVariants(next);
-                      }}
-                      className="col-span-4 rounded border border-slate-300 px-2 py-1.5 text-xs font-mono"
-                    />
-                    <input
-                      required
-                      placeholder="Warna"
-                      value={v.color}
-                      onChange={(e) => {
-                        const next = [...variants];
-                        next[idx].color = e.target.value;
-                        setVariants(next);
-                      }}
-                      className="col-span-3 rounded border border-slate-300 px-2 py-1.5 text-xs"
-                    />
-                    <input
-                      required
-                      placeholder="Size"
-                      value={v.size}
-                      onChange={(e) => {
-                        const next = [...variants];
-                        next[idx].size = e.target.value;
-                        setVariants(next);
-                      }}
-                      className="col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs"
-                    />
-                    <input
-                      type="number"
-                      min={0}
-                      placeholder="Min"
-                      value={v.min_stock_threshold}
-                      onChange={(e) => {
-                        const next = [...variants];
-                        next[idx].min_stock_threshold = Number(e.target.value);
-                        setVariants(next);
-                      }}
-                      className="col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs"
-                    />
-                    {variants.length > 1 && (
+                {variants.length === 0 ? (
+                  <p className="text-xs text-slate-500 bg-slate-50 border border-dashed border-slate-200 rounded-lg p-3 text-center">
+                    Belum ada varian. Gunakan{" "}
+                    <strong>Tambah Cepat per Warna &amp; Multi-Size</strong> di
+                    atas atau klik <strong>+ Baris Manual</strong>.
+                  </p>
+                ) : (
+                  variants.map((v, idx) => (
+                    <div
+                      key={idx}
+                      className="grid grid-cols-12 gap-2 items-center bg-slate-50 p-2 rounded-lg"
+                    >
+                      <input
+                        required
+                        placeholder="SKU (TS-BLK-L)"
+                        value={v.sku}
+                        onChange={(e) => {
+                          const next = [...variants];
+                          next[idx].sku = e.target.value;
+                          setVariants(next);
+                        }}
+                        className="col-span-4 rounded border border-slate-300 px-2 py-1.5 text-xs font-mono"
+                      />
+                      <input
+                        required
+                        placeholder="Warna"
+                        value={v.color}
+                        onChange={(e) => {
+                          const next = [...variants];
+                          next[idx].color = e.target.value;
+                          setVariants(next);
+                        }}
+                        className="col-span-3 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                      />
+                      <input
+                        required
+                        placeholder="Size"
+                        value={v.size}
+                        onChange={(e) => {
+                          const next = [...variants];
+                          next[idx].size = e.target.value;
+                          setVariants(next);
+                        }}
+                        className="col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        placeholder="Min"
+                        value={v.min_stock_threshold}
+                        onChange={(e) => {
+                          const next = [...variants];
+                          next[idx].min_stock_threshold = Number(e.target.value);
+                          setVariants(next);
+                        }}
+                        className="col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                      />
                       <button
                         type="button"
                         onClick={() =>
@@ -426,9 +504,9 @@ export function ProductsManager({
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
-                    )}
-                  </div>
-                ))}
+                    </div>
+                  ))
+                )}
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
@@ -452,14 +530,19 @@ export function ProductsManager({
         </div>
       )}
 
-      {/* Modal: Add Variant to Existing Product */}
+      {/* Modal: Add Variants to Existing Product (Bulk Color + Sizes) */}
       {addSkuForProduct && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl">
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-xl">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-semibold text-slate-900">
-                Tambah SKU — {addSkuForProduct.name}
-              </h3>
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  Tambah Varian SKU — {addSkuForProduct.name}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Kode produk: <span className="font-mono">{addSkuForProduct.product_code}</span>
+                </p>
+              </div>
               <button
                 onClick={() => setAddSkuForProduct(null)}
                 className="p-1 text-slate-400 hover:text-slate-700"
@@ -474,57 +557,111 @@ export function ProductsManager({
               </div>
             )}
 
-            <form onSubmit={handleAddVariant} className="space-y-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  SKU
-                </label>
-                <input
-                  required
-                  placeholder="TS-BLK-XL"
-                  value={newSku}
-                  onChange={(e) => setNewSku(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Warna
+            <form onSubmit={handleAddVariants} className="space-y-4">
+              <BulkSizePicker
+                productCode={addSkuForProduct.product_code}
+                existingVariants={[
+                  ...addSkuForProduct.product_variants.map((v) => ({
+                    sku: v.sku,
+                    color: v.color,
+                    size: v.size,
+                    min_stock_threshold: v.min_stock_threshold,
+                  })),
+                  ...addVariantsList,
+                ]}
+                onAddVariants={(items: GeneratedVariantDraft[]) =>
+                  setAddVariantsList((prev) => [...prev, ...items])
+                }
+              />
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-slate-700 uppercase">
+                    Varian yang Akan Ditambahkan ({addVariantsList.length})
                   </label>
-                  <input
-                    required
-                    placeholder="Black"
-                    value={newColor}
-                    onChange={(e) => setNewColor(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAddVariantsList([
+                        ...addVariantsList,
+                        { sku: "", color: "", size: "", min_stock_threshold: 10 },
+                      ])
+                    }
+                    className="text-xs font-medium text-slate-700 hover:text-slate-900"
+                  >
+                    + Baris Manual
+                  </button>
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Size
-                  </label>
-                  <input
-                    required
-                    placeholder="XL"
-                    value={newSize}
-                    onChange={(e) => setNewSize(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
-                </div>
+
+                {addVariantsList.length === 0 ? (
+                  <p className="text-xs text-slate-500 bg-slate-50 border border-dashed border-slate-200 rounded-lg p-3 text-center">
+                    Pilih warna dan size di atas untuk menambahkan beberapa SKU sekaligus.
+                  </p>
+                ) : (
+                  addVariantsList.map((v, idx) => (
+                    <div
+                      key={idx}
+                      className="grid grid-cols-12 gap-2 items-center bg-slate-50 p-2 rounded-lg"
+                    >
+                      <input
+                        required
+                        placeholder="SKU"
+                        value={v.sku}
+                        onChange={(e) => {
+                          const next = [...addVariantsList];
+                          next[idx].sku = e.target.value;
+                          setAddVariantsList(next);
+                        }}
+                        className="col-span-4 rounded border border-slate-300 px-2 py-1.5 text-xs font-mono"
+                      />
+                      <input
+                        required
+                        placeholder="Warna"
+                        value={v.color}
+                        onChange={(e) => {
+                          const next = [...addVariantsList];
+                          next[idx].color = e.target.value;
+                          setAddVariantsList(next);
+                        }}
+                        className="col-span-3 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                      />
+                      <input
+                        required
+                        placeholder="Size"
+                        value={v.size}
+                        onChange={(e) => {
+                          const next = [...addVariantsList];
+                          next[idx].size = e.target.value;
+                          setAddVariantsList(next);
+                        }}
+                        className="col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        placeholder="Min"
+                        value={v.min_stock_threshold}
+                        onChange={(e) => {
+                          const next = [...addVariantsList];
+                          next[idx].min_stock_threshold = Number(e.target.value);
+                          setAddVariantsList(next);
+                        }}
+                        className="col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAddVariantsList(addVariantsList.filter((_, i) => i !== idx))
+                        }
+                        className="col-span-1 text-red-500 hover:text-red-700 flex justify-center"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ))
+                )}
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Minimum Stock Alert
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={newMinStock}
-                  onChange={(e) => setNewMinStock(Number(e.target.value))}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -535,10 +672,126 @@ export function ProductsManager({
                 </button>
                 <button
                   type="submit"
+                  disabled={saving || addVariantsList.length === 0}
+                  className="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {saving
+                    ? "Menyimpan..."
+                    : `Simpan ${addVariantsList.length} SKU`}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Edit Variant SKU */}
+      {editingVariant && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  Edit Varian SKU
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {editingVariant.productName}
+                </p>
+              </div>
+              <button
+                onClick={() => setEditingVariant(null)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {error && (
+              <div className="mb-3 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
+                {error}
+              </div>
+            )}
+
+            <form onSubmit={handleUpdateVariant} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Kode SKU
+                </label>
+                <input
+                  required
+                  value={editSku}
+                  onChange={(e) => setEditSku(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Warna
+                  </label>
+                  <input
+                    required
+                    value={editColor}
+                    onChange={(e) => setEditColor(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Size
+                  </label>
+                  <input
+                    required
+                    value={editSize}
+                    onChange={(e) => setEditSize(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Minimum Stock Alert (Threshold)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  required
+                  value={editMinStock}
+                  onChange={(e) => setEditMinStock(Number(e.target.value))}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2.5">
+                <div>
+                  <p className="text-xs font-medium text-slate-800">
+                    Status SKU Aktif
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    SKU nonaktif tidak muncul di daftar scan &amp; stok masuk
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={editIsActive}
+                  onChange={(e) => setEditIsActive(e.target.checked)}
+                  className="h-4 w-4 accent-slate-900"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingVariant(null)}
+                  className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
                   disabled={saving}
                   className="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 disabled:opacity-50"
                 >
-                  {saving ? "Menyimpan..." : "Tambah SKU"}
+                  {saving ? "Menyimpan..." : "Simpan Perubahan"}
                 </button>
               </div>
             </form>

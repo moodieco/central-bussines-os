@@ -12,6 +12,7 @@ CREATE OR REPLACE FUNCTION process_stock_in(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_stock_in_id UUID;
@@ -124,6 +125,11 @@ BEGIN
   END IF;
 
   -- 3. Row-level lock on inventory_balances
+  -- Ensure balance row exists, then lock it
+  INSERT INTO inventory_balances (variant_id, available_qty)
+  VALUES (v_variant.id, 0)
+  ON CONFLICT (variant_id) DO NOTHING;
+  
   SELECT available_qty INTO v_balance
   FROM inventory_balances
   WHERE variant_id = v_variant.id

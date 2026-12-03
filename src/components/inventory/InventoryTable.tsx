@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Download, Printer, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Printer, Search } from "lucide-react";
 import type { InventoryItem } from "@/types/domain";
 
 type StockFilter = "all" | "ready" | "low" | "out";
+const PAGE_SIZE = 50;
 
 function getStockStatus(qty: number, threshold: number): "ready" | "low" | "out" {
   if (qty <= 0) return "out";
@@ -15,10 +16,17 @@ function getStockStatus(qty: number, threshold: number): "ready" | "low" | "out"
 
 export function InventoryTable({ items }: { items: InventoryItem[] }) {
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const [filter, setFilter] = useState<StockFilter>("all");
+  const [currentPage, setCurrentPage] = useState(1);
+
+  // Reset page when search/filter changes
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [deferredQuery, filter]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     return items.filter((item) => {
       const matchesSearch =
         !q ||
@@ -32,7 +40,13 @@ export function InventoryTable({ items }: { items: InventoryItem[] }) {
       if (filter === "all") return true;
       return getStockStatus(item.available_qty, item.min_stock_threshold) === filter;
     });
-  }, [items, query, filter]);
+  }, [items, deferredQuery, filter]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const paginatedItems = filtered.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE
+  );
 
   function handleExportCsv() {
     const header = ["SKU", "Produk", "Warna", "Size", "Available Qty", "Min Threshold", "Status"];
@@ -132,7 +146,7 @@ export function InventoryTable({ items }: { items: InventoryItem[] }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filtered.length === 0 ? (
+              {paginatedItems.length === 0 ? (
                 <tr>
                   <td
                     colSpan={6}
@@ -142,7 +156,7 @@ export function InventoryTable({ items }: { items: InventoryItem[] }) {
                   </td>
                 </tr>
               ) : (
-                filtered.map((item) => {
+                paginatedItems.map((item) => {
                   const status = getStockStatus(
                     item.available_qty,
                     item.min_stock_threshold
@@ -208,6 +222,36 @@ export function InventoryTable({ items }: { items: InventoryItem[] }) {
             </tbody>
           </table>
         </div>
+
+        {/* Pagination Bar */}
+        {filtered.length > PAGE_SIZE && (
+          <div className="flex items-center justify-between border-t border-slate-200 px-5 py-3">
+            <p className="text-xs text-slate-500">
+              Menampilkan {(currentPage - 1) * PAGE_SIZE + 1}–
+              {Math.min(currentPage * PAGE_SIZE, filtered.length)} dari{" "}
+              {filtered.length} SKU
+            </p>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                disabled={currentPage === 1}
+                className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="text-xs font-medium text-slate-700 px-2">
+                {currentPage} / {totalPages}
+              </span>
+              <button
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                disabled={currentPage === totalPages}
+                className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

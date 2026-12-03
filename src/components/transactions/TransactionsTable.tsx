@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Download, Search, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Search, X } from "lucide-react";
 
 export interface TransactionRow {
   id: string;
@@ -21,13 +21,22 @@ export interface TransactionRow {
   session_code: string | null;
 }
 
+const PAGE_SIZE = 50;
+
 export function TransactionsTable({ rows }: { rows: TransactionRow[] }) {
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
   const [typeFilter, setTypeFilter] = useState<string>("ALL");
   const [selected, setSelected] = useState<TransactionRow | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+
+  // Reset page when search/filter changes
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [deferredSearch, typeFilter]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return rows.filter((r) => {
       if (typeFilter !== "ALL" && r.type !== typeFilter) return false;
       if (!q) return true;
@@ -39,7 +48,13 @@ export function TransactionsTable({ rows }: { rows: TransactionRow[] }) {
         (r.session_code ?? "").toLowerCase().includes(q)
       );
     });
-  }, [rows, search, typeFilter]);
+  }, [rows, deferredSearch, typeFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const paginatedRows = filtered.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE
+  );
 
   function exportCsv() {
     const header = [
@@ -150,14 +165,14 @@ export function TransactionsTable({ rows }: { rows: TransactionRow[] }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filtered.length === 0 ? (
+              {paginatedRows.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-5 py-10 text-center text-slate-500">
                     Belum ada transaksi pergerakan stok.
                   </td>
                 </tr>
               ) : (
-                filtered.map((row) => (
+                paginatedRows.map((row) => (
                   <tr
                     key={row.id}
                     onClick={() => setSelected(row)}
@@ -214,6 +229,36 @@ export function TransactionsTable({ rows }: { rows: TransactionRow[] }) {
             </tbody>
           </table>
         </div>
+
+        {/* Pagination Bar */}
+        {filtered.length > PAGE_SIZE && (
+          <div className="flex items-center justify-between border-t border-slate-200 px-5 py-3">
+            <p className="text-xs text-slate-500">
+              Menampilkan {(currentPage - 1) * PAGE_SIZE + 1}–
+              {Math.min(currentPage * PAGE_SIZE, filtered.length)} dari{" "}
+              {filtered.length} transaksi
+            </p>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                disabled={currentPage === 1}
+                className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="text-xs font-medium text-slate-700 px-2">
+                {currentPage} / {totalPages}
+              </span>
+              <button
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                disabled={currentPage === totalPages}
+                className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Transaction Detail Modal */}

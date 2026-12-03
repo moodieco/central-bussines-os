@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Printer } from "lucide-react";
-import { QRCodeImage } from "@/components/qr/QRCodeImage";
+import QRCode from "qrcode";
 
 interface VariantOption {
   id: string;
@@ -35,6 +35,30 @@ export function QRLabelGenerator({
     md: { qr: 96, cardClass: "w-44 p-3" },
     lg: { qr: 120, cardClass: "w-52 p-4" },
   }[labelSize];
+
+  // Generate QR data URL ONCE per SKU/size change, then reuse across all labels
+  const [qrDataUrl, setQrDataUrl] = useState("");
+  useEffect(() => {
+    if (!activeVariant) {
+      setQrDataUrl("");
+      return;
+    }
+    let active = true;
+    QRCode.toDataURL(activeVariant.sku, {
+      width: sizeConfig.qr * 2,
+      margin: 1,
+      errorCorrectionLevel: "M",
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setQrDataUrl("");
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeVariant?.sku, sizeConfig.qr, activeVariant]);
 
   return (
     <div className="space-y-6">
@@ -129,7 +153,20 @@ export function QRLabelGenerator({
                 <p className="text-[10px] text-slate-500 mb-1.5">
                   {activeVariant.color} · {activeVariant.size}
                 </p>
-                <QRCodeImage value={activeVariant.sku} size={sizeConfig.qr} />
+                {qrDataUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={qrDataUrl}
+                    alt={`QR ${activeVariant.sku}`}
+                    width={sizeConfig.qr}
+                    height={sizeConfig.qr}
+                  />
+                ) : (
+                  <div
+                    style={{ width: sizeConfig.qr, height: sizeConfig.qr }}
+                    className="bg-slate-100 animate-pulse rounded"
+                  />
+                )}
                 <p className="mt-1.5 font-mono text-[11px] font-bold text-slate-900 tracking-wide">
                   {activeVariant.sku}
                 </p>

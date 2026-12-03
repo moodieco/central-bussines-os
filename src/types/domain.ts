@@ -1,6 +1,9 @@
 export type UserRole = "owner" | "admin" | "warehouse" | "finishing" | "marketer";
 
+export type AppKey = "warehouse" | "finance" | "control";
+
 export type Permission =
+  // Warehouse permissions
   | "inventory:read"
   | "product:write"
   | "stock_in:create"
@@ -10,8 +13,19 @@ export type Permission =
   | "finishing:manage"
   | "requests:create"
   | "reports:read"
+  // Finance permissions
+  | "finance:read"
+  | "finance:write"
+  | "finance:approve"
+  | "hpp:manage"
+  | "accounting:post"
+  // Central Control permissions
   | "users:manage"
-  | "settings:manage";
+  | "roles:manage"
+  | "org:manage"
+  | "apps:manage"
+  | "settings:manage"
+  | "audit:read";
 
 export type StockMovementType =
   | "IN"
@@ -28,8 +42,36 @@ export interface UserProfile {
   full_name: string;
   role: UserRole;
   is_active: boolean;
+  organization_id?: string | null;
+  branch_id?: string | null;
+  department_id?: string | null;
+  position_title?: string | null;
+  phone?: string | null;
+  employee_code?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface PlatformApp {
+  key: AppKey;
+  name: string;
+  description: string;
+  base_path: string;
+  icon: string;
+  color: string;
+  is_enabled: boolean;
+  sort_order: number;
+}
+
+export interface PlatformContext {
+  profile: UserProfile;
+  email: string | null;
+  accessibleApps: PlatformApp[];
+  permissions: Permission[];
+  approvalPermissions: Permission[];
+  roleCodes: string[];
+  roleNames: string[];
+  migrationReady: boolean;
 }
 
 export interface Product {

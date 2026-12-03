@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUserProfile } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/rbac";
+import { recordBatchReceipt } from "@/lib/finance/costing";
 
 const stockInSchema = z.object({
   supplier_or_source: z.string().trim().max(120).optional().nullable(),
@@ -92,6 +93,20 @@ export async function POST(request: Request) {
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 400 });
   }
+
+  // Integrate with Finance Inventory Batches (uses latest approved HPP if unit_cost not provided)
+  await Promise.all(
+    parsed.data.items.map((item) =>
+      recordBatchReceipt({
+        variantId: item.variant_id,
+        qty: item.quantity,
+        sourceType: "stock_in",
+        sourceReferenceId: referenceNo,
+        userId: profile.id,
+        notes: parsed.data.supplier_or_source || undefined,
+      })
+    )
+  );
 
   return NextResponse.json({ result: data }, { status: 201 });
 }

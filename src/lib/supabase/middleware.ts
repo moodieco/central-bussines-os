@@ -1,4 +1,4 @@
-import { createServerClient } from "@supabase/ssr";
+import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 export async function updateSession(request: NextRequest) {
@@ -18,7 +18,9 @@ export async function updateSession(request: NextRequest) {
       getAll() {
         return request.cookies.getAll();
       },
-      setAll(cookiesToSet) {
+      setAll(
+        cookiesToSet: { name: string; value: string; options: CookieOptions }[]
+      ) {
         cookiesToSet.forEach(({ name, value }) =>
           request.cookies.set(name, value)
         );
@@ -32,9 +34,13 @@ export async function updateSession(request: NextRequest) {
     },
   });
 
+  // Read session locally from cookies in middleware to avoid an extra remote
+  // Auth round-trip on every navigation; Server Components and API routes
+  // still verify the user via supabase.auth.getUser().
   const {
-    data: { user },
-  } = await supabase.auth.getUser();
+    data: { session },
+  } = await supabase.auth.getSession();
+  const user = session?.user ?? null;
 
   const isAuthPage = request.nextUrl.pathname.startsWith("/login");
   const isApiHealth = request.nextUrl.pathname.startsWith("/api/health");

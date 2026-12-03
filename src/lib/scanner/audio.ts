@@ -17,10 +17,36 @@ function getAudioContext(): AudioContext | null {
   return audioCtx;
 }
 
-export function playScanFeedback(type: "success" | "error") {
-  if (typeof navigator !== "undefined" && "vibrate" in navigator) {
-    navigator.vibrate(type === "success" ? 50 : [80, 40, 80]);
+/**
+ * Unlock Web Audio & test haptic capability during a direct user tap
+ * (required on iOS Safari so async QR scan callbacks can play audio).
+ */
+export function unlockScanFeedback() {
+  const ctx = getAudioContext();
+  if (ctx && ctx.state === "suspended") {
+    ctx.resume().catch(() => {});
   }
+  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+    try {
+      navigator.vibrate(15);
+    } catch {
+      // Ignore on unsupported browsers
+    }
+  }
+}
+
+export function triggerHaptic(type: "success" | "error") {
+  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+    try {
+      navigator.vibrate(type === "success" ? [80] : [110, 50, 110]);
+    } catch {
+      // Ignore on unsupported browsers (e.g. iOS Safari)
+    }
+  }
+}
+
+export function playScanFeedback(type: "success" | "error") {
+  triggerHaptic(type);
 
   const ctx = getAudioContext();
   if (!ctx) return;
@@ -34,14 +60,14 @@ export function playScanFeedback(type: "success" | "error") {
     if (type === "success") {
       osc.type = "sine";
       osc.frequency.setValueAtTime(1046.5, ctx.currentTime); // C6 crisp beep
-      gain.gain.setValueAtTime(0.18, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.11);
+      gain.gain.setValueAtTime(0.22, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.12);
       osc.start();
-      osc.stop(ctx.currentTime + 0.12);
+      osc.stop(ctx.currentTime + 0.13);
     } else {
       osc.type = "sawtooth";
       osc.frequency.setValueAtTime(220, ctx.currentTime);
-      gain.gain.setValueAtTime(0.18, ctx.currentTime);
+      gain.gain.setValueAtTime(0.22, ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
       osc.start();
       osc.stop(ctx.currentTime + 0.26);

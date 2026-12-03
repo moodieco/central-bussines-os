@@ -1,30 +1,60 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   ArrowDownLeft,
+  ArrowLeftRight,
   BarChart3,
+  BookOpen,
   Boxes,
+  Building2,
   CheckSquare,
+  ChevronRight,
   ClipboardList,
+  FileSpreadsheet,
   History,
+  KeyRound,
+  Landmark,
+  Layers,
   LayoutDashboard,
+  LayoutGrid,
   LogOut,
   Menu,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
   Printer,
   QrCode,
+  Receipt,
+  Search,
+  Settings,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
+  Tags,
   Users,
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { getNavItemsForRole, ROLE_LABELS } from "@/lib/auth/rbac";
+import {
+  CONTROL_NAV_ITEMS,
+  DEFAULT_PLATFORM_APPS,
+  detectActiveApp,
+  FINANCE_NAV_ITEMS,
+  type AppNavItem,
+} from "@/lib/core/apps";
 import { cn } from "@/lib/utils";
-import type { UserProfile } from "@/types/domain";
+import type {
+  AppKey,
+  Permission,
+  PlatformContext,
+  UserProfile,
+} from "@/types/domain";
+import { ThemeToggle } from "./ThemeToggle";
+import { AppLauncher } from "./AppLauncher";
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   LayoutDashboard,
@@ -40,20 +70,169 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   BarChart3,
   Users,
   ShieldAlert,
+  Landmark,
+  ShieldCheck,
+  ArrowLeftRight,
+  Receipt,
+  FileSpreadsheet,
+  Tags,
+  Layers,
+  BookOpen,
+  KeyRound,
+  Building2,
+  LayoutGrid,
+  Settings,
+};
+
+const APP_BRANDING: Record<
+  AppKey,
+  {
+    title: string;
+    shortTitle: string;
+    subtitle: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badgeClass: string;
+    pillClass: string;
+    homeHref: string;
+  }
+> = {
+  warehouse: {
+    title: "Warehouse OS",
+    shortTitle: "Warehouse",
+    subtitle: "Central Business OS",
+    icon: Boxes,
+    badgeClass: "bg-blue-600 text-white",
+    pillClass: "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20",
+    homeHref: "/",
+  },
+  finance: {
+    title: "Finance OS",
+    shortTitle: "Finance",
+    subtitle: "Central Business OS",
+    icon: Landmark,
+    badgeClass: "bg-emerald-600 text-white",
+    pillClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
+    homeHref: "/finance",
+  },
+  control: {
+    title: "Central Control",
+    shortTitle: "Control",
+    subtitle: "CORE Administration",
+    icon: ShieldCheck,
+    badgeClass: "bg-violet-600 text-white",
+    pillClass: "bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20",
+    homeHref: "/control",
+  },
 };
 
 interface AppShellProps {
   profile: UserProfile;
+  platformContext?: PlatformContext | null;
   children: React.ReactNode;
 }
 
-export function AppShell({ profile, children }: AppShellProps) {
+export function AppShell({
+  profile,
+  platformContext,
+  children,
+}: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState("");
 
-  const navItems = getNavItemsForRole(profile.role);
-  const groups = ["General", "Products", "Operations", "Management"] as const;
+  const activeApp = detectActiveApp(pathname);
+  const brand = APP_BRANDING[activeApp];
+  const BrandIcon = brand.icon;
+
+  const accessibleApps =
+    platformContext?.accessibleApps ??
+    DEFAULT_PLATFORM_APPS.filter((a) =>
+      profile.role === "owner" ? true : a.key === "warehouse"
+    );
+
+  const userPermissions: Permission[] = platformContext?.permissions ?? [];
+
+  const filterAppNav = (items: AppNavItem[]) =>
+    items.filter((item) => {
+      if (!item.requiredPermission) return true;
+      if (platformContext) {
+        return userPermissions.includes(item.requiredPermission);
+      }
+      return profile.role === "owner";
+    });
+
+  let navItems: AppNavItem[] = [];
+  let groups: string[] = [];
+
+  if (activeApp === "finance") {
+    navItems = filterAppNav(FINANCE_NAV_ITEMS);
+    groups = ["Overview", "Operations", "Costing & Valuation", "Accounting"];
+  } else if (activeApp === "control") {
+    navItems = filterAppNav(CONTROL_NAV_ITEMS);
+    groups = ["Core", "Access & Identity", "Platform", "Governance"];
+  } else {
+    navItems = getNavItemsForRole(profile.role).map((item) => ({
+      ...item,
+      exact: item.href === "/",
+    }));
+    groups = ["General", "Products", "Operations", "Management"];
+  }
+
+  // Keyboard shortcuts: Cmd/Ctrl+K for command menu, Cmd/Ctrl+B for sidebar collapse
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setCollapsed((v) => !v);
+      } else if (e.key === "Escape") {
+        setCmdOpen(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const currentNavItem = useMemo(() => {
+    return navItems.find((item) =>
+      item.exact
+        ? pathname === item.href
+        : pathname === item.href || pathname.startsWith(`${item.href}/`)
+    );
+  }, [navItems, pathname]);
+
+  const commandLinks = useMemo(() => {
+    const allowedKeys = new Set(accessibleApps.map((a) => a.key));
+    const list: Array<{ app: AppKey; appLabel: string; label: string; href: string; icon: string }> = [];
+    if (allowedKeys.has("warehouse")) {
+      for (const item of getNavItemsForRole(profile.role)) {
+        list.push({ app: "warehouse", appLabel: "Warehouse", label: item.label, href: item.href, icon: item.icon });
+      }
+    }
+    if (allowedKeys.has("finance")) {
+      for (const item of filterAppNav(FINANCE_NAV_ITEMS)) {
+        list.push({ app: "finance", appLabel: "Finance", label: item.label, href: item.href, icon: item.icon });
+      }
+    }
+    if (allowedKeys.has("control")) {
+      for (const item of filterAppNav(CONTROL_NAV_ITEMS)) {
+        list.push({ app: "control", appLabel: "Central Control", label: item.label, href: item.href, icon: item.icon });
+      }
+    }
+    if (!cmdQuery.trim()) return list;
+    const q = cmdQuery.toLowerCase();
+    return list.filter(
+      (i) =>
+        i.label.toLowerCase().includes(q) ||
+        i.appLabel.toLowerCase().includes(q) ||
+        i.href.toLowerCase().includes(q)
+    );
+  }, [accessibleApps, cmdQuery, profile.role, userPermissions]);
 
   async function handleLogout() {
     const supabase = createClient();
@@ -62,133 +241,306 @@ export function AppShell({ profile, children }: AppShellProps) {
     router.refresh();
   }
 
-  const sidebarContent = (
-    <div className="flex flex-col h-full bg-white border-r border-slate-200 w-64">
-      <div className="h-16 flex items-center justify-between px-5 border-b border-slate-200">
-        <Link href="/" className="flex items-center gap-2.5">
-          <div className="h-8 w-8 rounded-lg bg-slate-900 text-white flex items-center justify-center">
-            <Boxes className="h-4 w-4" />
-          </div>
-          <span className="font-semibold text-sm tracking-tight text-slate-900">
-            WAREHOUSE OS
-          </span>
-        </Link>
-        <button
-          onClick={() => setMobileOpen(false)}
-          className="lg:hidden p-1 text-slate-500 hover:text-slate-900"
-          aria-label="Tutup menu"
+  const initials = profile.full_name
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? "")
+    .join("");
+
+  const renderSidebar = (isMobile = false) => {
+    const isMini = !isMobile && collapsed;
+    return (
+      <div
+        className={cn(
+          "flex flex-col h-full bg-sidebar text-sidebar-foreground border-r border-sidebar-border transition-all duration-200",
+          isMini ? "w-[68px]" : "w-64"
+        )}
+      >
+        {/* Brand Header */}
+        <div
+          className={cn(
+            "h-14 flex items-center border-b border-sidebar-border shrink-0",
+            isMini ? "justify-center px-2" : "justify-between px-4"
+          )}
         >
-          <X className="h-5 w-5" />
-        </button>
-      </div>
-
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
-        {groups.map((group) => {
-          const items = navItems.filter((item) => item.group === group);
-          if (items.length === 0) return null;
-
-          return (
-            <div key={group}>
-              <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                {group}
-              </p>
-              <div className="space-y-1">
-                {items.map((item) => {
-                  const Icon = ICON_MAP[item.icon] ?? Boxes;
-                  const active =
-                    item.href === "/"
-                      ? pathname === "/"
-                      : pathname.startsWith(item.href);
-
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      onClick={() => setMobileOpen(false)}
-                      className={cn(
-                        "flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors",
-                        active
-                          ? "bg-slate-900 text-white"
-                          : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                      )}
-                    >
-                      <Icon className="h-4 w-4 shrink-0" />
-                      <span>{item.label}</span>
-                    </Link>
-                  );
-                })}
-              </div>
+          <Link
+            href={brand.homeHref}
+            onClick={() => setMobileOpen(false)}
+            className="flex items-center gap-2.5 min-w-0"
+          >
+            <div
+              className={cn(
+                "h-8 w-8 rounded-lg flex items-center justify-center shrink-0 shadow-sm",
+                brand.badgeClass
+              )}
+            >
+              <BrandIcon className="h-4 w-4" />
             </div>
-          );
-        })}
-      </nav>
-
-      <div className="p-4 border-t border-slate-200">
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-slate-900 truncate">
-              {profile.full_name}
-            </p>
-            <span className="inline-block mt-0.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-              {ROLE_LABELS[profile.role]}
-            </span>
-          </div>
+            {!isMini && (
+              <div className="leading-tight min-w-0">
+                <span className="block font-heading font-semibold text-sm tracking-tight text-sidebar-foreground truncate">
+                  {brand.title}
+                </span>
+                <span className="block text-[10px] font-medium text-muted-foreground truncate">
+                  {brand.subtitle}
+                </span>
+              </div>
+            )}
+          </Link>
+          {isMobile && (
+            <button
+              onClick={() => setMobileOpen(false)}
+              className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-sidebar-accent"
+              aria-label="Tutup menu"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
-        <button
-          onClick={handleLogout}
-          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
-        >
-          <LogOut className="h-3.5 w-3.5" />
-          Keluar
-        </button>
+
+        {/* Navigation Groups */}
+        <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5">
+          {groups.map((group) => {
+            const items = navItems.filter((item) => item.group === group);
+            if (items.length === 0) return null;
+
+            return (
+              <div key={group}>
+                {!isMini && (
+                  <p className="px-2.5 mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+                    {group}
+                  </p>
+                )}
+                <div className="space-y-0.5">
+                  {items.map((item) => {
+                    const Icon = ICON_MAP[item.icon] ?? Boxes;
+                    const active = item.exact
+                      ? pathname === item.href
+                      : pathname === item.href ||
+                        pathname.startsWith(`${item.href}/`);
+
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        title={isMini ? item.label : undefined}
+                        onClick={() => setMobileOpen(false)}
+                        className={cn(
+                          "flex items-center gap-2.5 rounded-lg text-[13px] font-medium transition-colors",
+                          isMini ? "justify-center px-2 py-2" : "px-2.5 py-2",
+                          active
+                            ? "bg-sidebar-primary text-sidebar-primary-foreground shadow-sm"
+                            : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                        )}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        {!isMini && <span className="truncate">{item.label}</span>}
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </nav>
+
+        {/* User Profile Footer */}
+        <div className="p-3 border-t border-sidebar-border shrink-0">
+          {!isMini ? (
+            <>
+              <div className="flex items-center gap-2.5 mb-2.5 px-1">
+                <div className="h-8 w-8 rounded-full bg-primary/15 text-primary flex items-center justify-center text-xs font-semibold shrink-0">
+                  {initials || "U"}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-sidebar-foreground truncate">
+                    {profile.full_name}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground truncate">
+                    {ROLE_LABELS[profile.role]}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={handleLogout}
+                className="w-full flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg border border-border/80 bg-card text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Keluar
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={handleLogout}
+              title="Keluar"
+              className="w-full flex items-center justify-center p-2 rounded-lg border border-border/80 bg-card text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          )}
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
-    <div className="min-h-screen flex bg-slate-50">
+    <div
+      data-app={activeApp}
+      className="min-h-screen flex bg-page text-foreground"
+    >
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block shrink-0 no-print">{sidebarContent}</aside>
+      <aside className="hidden lg:block shrink-0 no-print">
+        <div className="sticky top-0 h-screen">{renderSidebar(false)}</div>
+      </aside>
 
       {/* Mobile Drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex no-print">
           <div
-            className="fixed inset-0 bg-slate-900/40"
+            className="fixed inset-0 bg-black/50 backdrop-blur-[1px]"
             onClick={() => setMobileOpen(false)}
           />
-          <div className="relative z-10">{sidebarContent}</div>
+          <div className="relative z-10 h-full">{renderSidebar(true)}</div>
         </div>
       )}
 
-      {/* Main Content */}
+      {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-16 bg-white border-b border-slate-200 px-4 lg:px-8 flex items-center justify-between sticky top-0 z-30 no-print">
-          <div className="flex items-center gap-3">
+        {/* Sticky Chronicle Header */}
+        <header className="sticky top-0 z-30 h-14 bg-background/90 backdrop-blur border-b border-border/80 flex items-center justify-between gap-3 px-4 md:px-6 no-print">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900"
+              className="lg:hidden p-1.5 -ml-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted"
               aria-label="Buka menu"
             >
               <Menu className="h-5 w-5" />
             </button>
-            <span className="text-sm font-medium text-slate-500 lg:hidden">
-              Warehouse OS
-            </span>
+            <button
+              onClick={() => setCollapsed((v) => !v)}
+              className="hidden lg:inline-flex p-1.5 -ml-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+              title={collapsed ? "Perluas sidebar (⌘B)" : "Ciutkan sidebar (⌘B)"}
+              aria-label="Toggle sidebar"
+            >
+              {collapsed ? (
+                <PanelLeftOpen className="h-4 w-4" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" />
+              )}
+            </button>
+
+            {/* Breadcrumbs */}
+            <nav
+              aria-label="Breadcrumb"
+              className="flex items-center gap-1.5 text-sm min-w-0"
+            >
+              <Link
+                href={brand.homeHref}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium border shrink-0",
+                  brand.pillClass
+                )}
+              >
+                <BrandIcon className="h-3.5 w-3.5" />
+                <span>{brand.shortTitle}</span>
+              </Link>
+              {currentNavItem && (
+                <>
+                  <ChevronRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                  <span className="font-medium text-foreground truncate">
+                    {currentNavItem.label}
+                  </span>
+                </>
+              )}
+            </nav>
           </div>
-          <div className="flex items-center gap-3 text-xs text-slate-500">
-            <span className="hidden sm:inline">
-              Masuk sebagai{" "}
-              <strong className="text-slate-900">{profile.full_name}</strong> (
-              {ROLE_LABELS[profile.role]})
-            </span>
+
+          {/* Right Toolbar */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setCmdQuery("");
+                setCmdOpen(true);
+              }}
+              className="h-9 px-2.5 sm:w-52 rounded-lg border border-border/80 bg-card text-muted-foreground hover:text-foreground hover:bg-muted/60 flex items-center justify-between gap-2 text-xs transition-colors"
+            >
+              <span className="flex items-center gap-2">
+                <Search className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Cari halaman...</span>
+              </span>
+              <kbd className="hidden sm:inline-flex items-center gap-0.5 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                ⌘K
+              </kbd>
+            </button>
+
+            <ThemeToggle compact />
+            <AppLauncher apps={accessibleApps} activeApp={activeApp} />
           </div>
         </header>
 
-        <main className="flex-1 p-4 lg:p-8 max-w-7xl w-full mx-auto">
+        {/* Main Content */}
+        <main className="flex-1 p-4 md:p-6 max-w-7xl w-full mx-auto">
           {children}
         </main>
       </div>
+
+      {/* Command Palette Modal (⌘K) */}
+      {cmdOpen && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] px-4 no-print">
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-[1px]"
+            onClick={() => setCmdOpen(false)}
+          />
+          <div className="relative z-10 w-full max-w-lg rounded-2xl border border-border bg-popover text-popover-foreground shadow-surface-raised overflow-hidden">
+            <div className="flex items-center gap-2.5 px-4 py-3 border-b border-border/80">
+              <Search className="h-4 w-4 text-muted-foreground shrink-0" />
+              <input
+                autoFocus
+                value={cmdQuery}
+                onChange={(e) => setCmdQuery(e.target.value)}
+                placeholder="Ketik nama halaman atau aplikasi (Warehouse, Finance, Control)..."
+                className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground outline-none"
+              />
+              <button
+                onClick={() => setCmdOpen(false)}
+                className="text-[11px] font-mono px-1.5 py-0.5 rounded border border-border text-muted-foreground hover:text-foreground"
+              >
+                ESC
+              </button>
+            </div>
+            <div className="max-h-80 overflow-y-auto p-2 space-y-1">
+              {commandLinks.map((item) => {
+                const Icon = ICON_MAP[item.icon] ?? Boxes;
+                return (
+                  <Link
+                    key={`${item.app}-${item.href}`}
+                    href={item.href}
+                    onClick={() => setCmdOpen(false)}
+                    className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg text-sm hover:bg-muted transition-colors"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
+                      <span className="font-medium text-foreground truncate">
+                        {item.label}
+                      </span>
+                    </span>
+                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-muted text-muted-foreground shrink-0">
+                      {item.appLabel}
+                    </span>
+                  </Link>
+                );
+              })}
+              {commandLinks.length === 0 && (
+                <p className="text-center text-xs text-muted-foreground py-6">
+                  Tidak ada halaman yang cocok.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

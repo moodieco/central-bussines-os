@@ -11,8 +11,17 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "finishing:manage",
     "requests:create",
     "reports:read",
+    "finance:read",
+    "finance:write",
+    "finance:approve",
+    "hpp:manage",
+    "accounting:post",
     "users:manage",
+    "roles:manage",
+    "org:manage",
+    "apps:manage",
     "settings:manage",
+    "audit:read",
   ],
   admin: [
     "inventory:read",
@@ -24,6 +33,7 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "finishing:manage",
     "reports:read",
     "users:manage",
+    "audit:read",
   ],
   warehouse: [
     "inventory:read",
@@ -45,6 +55,10 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
 
 export function hasPermission(role: UserRole, permission: Permission): boolean {
   return ROLE_PERMISSIONS[role]?.includes(permission) ?? false;
+}
+
+export function getRolePermissions(role: UserRole): Permission[] {
+  return ROLE_PERMISSIONS[role] ?? [];
 }
 
 export function getDefaultRouteForRole(role: UserRole): string {

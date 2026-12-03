@@ -10,15 +10,40 @@ import {
 import { createClient } from "@/lib/supabase/server";
 import { requireUserProfile } from "@/lib/auth/session";
 import { ROLE_LABELS } from "@/lib/auth/rbac";
+import { DashboardAnalytics } from "@/components/dashboard/DashboardAnalytics";
+import { PageHeader } from "@/components/kit/page-header";
+import { StatCard } from "@/components/kit/stat-card";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
-export default async function OverviewPage() {
-  const profile = await requireUserProfile();
-  const supabase = await createClient();
+/* ---------- types for the RPC result ---------- */
+interface DashboardSummary {
+  total_inventory: number;
+  active_sku_count: number;
+  stock_in_today: number;
+  stock_out_today: number;
+  my_scans_today: number;
+  low_stock_items: {
+    sku: string;
+    product_name: string;
+    variant_label: string;
+    qty: number;
+    threshold: number;
+  }[];
+  recent_movements: {
+    sku: string;
+    user_name: string;
+    quantity_delta: number;
+    created_at: string;
+  }[];
+}
 
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
-  const todayIso = todayStart.toISOString();
-
+/* ---------- fallback helper: original JS aggregation ---------- */
+async function fetchDashboardFallback(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  profileId: string,
+  todayIso: string
+): Promise<DashboardSummary> {
   const [{ data: balances }, { data: todayMovements }, { data: recentMovements }] =
     await Promise.all([
       supabase
@@ -41,13 +66,7 @@ export default async function OverviewPage() {
     ]);
 
   let totalInventory = 0;
-  const lowStockList: {
-    sku: string;
-    name: string;
-    variant: string;
-    qty: number;
-    threshold: number;
-  }[] = [];
+  const lowStockList: DashboardSummary["low_stock_items"] = [];
 
   for (const row of balances ?? []) {
     const bal = Array.isArray(row.inventory_balances)
@@ -60,8 +79,8 @@ export default async function OverviewPage() {
     if (qty <= row.min_stock_threshold) {
       lowStockList.push({
         sku: row.sku,
-        name: prod?.name ?? "Produk",
-        variant: `${row.color} / ${row.size}`,
+        product_name: prod?.name ?? "Produk",
+        variant_label: `${row.color} / ${row.size}`,
         qty,
         threshold: row.min_stock_threshold,
       });
@@ -76,12 +95,101 @@ export default async function OverviewPage() {
     if (m.type === "IN") stockInToday += m.quantity_delta;
     if (m.type === "OUT") {
       stockOutToday += Math.abs(m.quantity_delta);
-      if (m.user_id === profile.id) {
+      if (m.user_id === profileId) {
         myScansToday += Math.abs(m.quantity_delta);
       }
     }
   }
 
+  const recent: DashboardSummary["recent_movements"] = (recentMovements ?? []).map((m) => {
+    const pv = Array.isArray(m.product_variants)
+      ? m.product_variants[0]
+      : m.product_variants;
+    const prof = Array.isArray(m.profiles) ? m.profiles[0] : m.profiles;
+    return {
+      sku: pv?.sku ?? "-",
+      user_name: prof?.full_name ?? "-",
+      quantity_delta: m.quantity_delta,
+      created_at: m.created_at,
+    };
+  });
+
+  return {
+    total_inventory: totalInventory,
+    active_sku_count: (balances ?? []).length,
+    stock_in_today: stockInToday,
+    stock_out_today: stockOutToday,
+    my_scans_today: myScansToday,
+    low_stock_items: lowStockList.slice(0, 8),
+    recent_movements: recent,
+  };
+}
+
+/* ---------- warehouse-only lightweight fallback ---------- */
+async function fetchWarehouseFallback(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  profileId: string,
+  todayIso: string
+): Promise<{ stockOutToday: number; myScansToday: number }> {
+  const { data: todayMovements } = await supabase
+    .from("stock_movements")
+    .select("type, quantity_delta, user_id")
+    .eq("type", "OUT")
+    .gte("created_at", todayIso);
+
+  let stockOutToday = 0;
+  let myScansToday = 0;
+
+  for (const m of todayMovements ?? []) {
+    stockOutToday += Math.abs(m.quantity_delta);
+    if (m.user_id === profileId) {
+      myScansToday += Math.abs(m.quantity_delta);
+    }
+  }
+
+  return { stockOutToday, myScansToday };
+}
+
+export default async function OverviewPage() {
+  const profile = await requireUserProfile();
+  const supabase = await createClient();
+
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const todayIso = todayStart.toISOString();
+
+  /* ---------- Try optimized RPC first ---------- */
+  const { data: rpcResult, error: rpcError } = await supabase.rpc(
+    "get_dashboard_summary",
+    {
+      p_user_id: profile.id,
+      p_role: profile.role,
+      p_today_start: todayIso,
+    }
+  );
+
+  const usedRpc = !rpcError && rpcResult;
+  let summary: DashboardSummary;
+
+  if (usedRpc) {
+    summary = rpcResult as DashboardSummary;
+  } else if (profile.role === "warehouse") {
+    // Lightweight: only fetch what warehouse view needs
+    const wh = await fetchWarehouseFallback(supabase, profile.id, todayIso);
+    summary = {
+      total_inventory: 0,
+      active_sku_count: 0,
+      stock_in_today: 0,
+      stock_out_today: wh.stockOutToday,
+      my_scans_today: wh.myScansToday,
+      low_stock_items: [],
+      recent_movements: [],
+    };
+  } else {
+    summary = await fetchDashboardFallback(supabase, profile.id, todayIso);
+  }
+
+  /* ---------- Warehouse view ---------- */
   if (profile.role === "warehouse") {
     return (
       <div className="space-y-6 max-w-xl mx-auto">
@@ -115,13 +223,13 @@ export default async function OverviewPage() {
           <div className="bg-white rounded-xl border border-slate-200 p-4">
             <p className="text-xs text-slate-500">Scan Anda Hari Ini</p>
             <p className="text-2xl font-semibold text-slate-900 mt-1">
-              {myScansToday} pcs
+              {summary.my_scans_today} pcs
             </p>
           </div>
           <div className="bg-white rounded-xl border border-slate-200 p-4">
             <p className="text-xs text-slate-500">Total Out Hari Ini</p>
             <p className="text-2xl font-semibold text-slate-900 mt-1">
-              {stockOutToday} pcs
+              {summary.stock_out_today} pcs
             </p>
           </div>
         </div>
@@ -129,182 +237,152 @@ export default async function OverviewPage() {
     );
   }
 
+  /* ---------- Owner / Admin / Full dashboard view ---------- */
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-        <div>
-          <h1 className="text-2xl font-semibold text-slate-900">Overview</h1>
-          <p className="text-sm text-slate-500">
-            Ringkasan gudang terpusat · Role:{" "}
-            <span className="font-medium text-slate-700">
-              {ROLE_LABELS[profile.role]}
-            </span>
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        title="Overview"
+        description={`Ringkasan gudang terpusat · Role: ${ROLE_LABELS[profile.role]}`}
+        meta={
+          <Badge variant="outline" className="font-mono text-[11px]">
+            Warehouse OS
+          </Badge>
+        }
+      />
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-xl border border-slate-200 p-5">
-          <div className="flex items-center justify-between text-slate-500">
-            <span className="text-xs font-medium">Total Inventory</span>
-            <Boxes className="h-4 w-4" />
-          </div>
-          <p className="text-2xl font-semibold text-slate-900 mt-2">
-            {totalInventory.toLocaleString("id-ID")} pcs
-          </p>
-          <p className="text-xs text-slate-400 mt-1">Seluruh unit siap jual</p>
-        </div>
-
-        <div className="bg-white rounded-xl border border-slate-200 p-5">
-          <div className="flex items-center justify-between text-slate-500">
-            <span className="text-xs font-medium">Total SKU Aktif</span>
-            <Package className="h-4 w-4" />
-          </div>
-          <p className="text-2xl font-semibold text-slate-900 mt-2">
-            {(balances ?? []).length} SKU
-          </p>
-          <p className="text-xs text-slate-400 mt-1">Varian terdaftar</p>
-        </div>
-
-        <div className="bg-white rounded-xl border border-slate-200 p-5">
-          <div className="flex items-center justify-between text-emerald-600">
-            <span className="text-xs font-medium">Stock In Today</span>
-            <ArrowDownLeft className="h-4 w-4" />
-          </div>
-          <p className="text-2xl font-semibold text-slate-900 mt-2">
-            +{stockInToday.toLocaleString("id-ID")} pcs
-          </p>
-          <p className="text-xs text-slate-400 mt-1">Barang masuk hari ini</p>
-        </div>
-
-        <div className="bg-white rounded-xl border border-slate-200 p-5">
-          <div className="flex items-center justify-between text-amber-600">
-            <span className="text-xs font-medium">Stock Out Today</span>
-            <ArrowUpRight className="h-4 w-4" />
-          </div>
-          <p className="text-2xl font-semibold text-slate-900 mt-2">
-            -{stockOutToday.toLocaleString("id-ID")} pcs
-          </p>
-          <p className="text-xs text-slate-400 mt-1">Barang keluar hari ini</p>
-        </div>
+        <StatCard
+          label="Total Inventory"
+          value={`${summary.total_inventory.toLocaleString("id-ID")} pcs`}
+          hint="Seluruh unit siap jual"
+          icon={<Boxes className="h-4 w-4" />}
+        />
+        <StatCard
+          label="Total SKU Aktif"
+          value={`${summary.active_sku_count} SKU`}
+          hint="Varian terdaftar"
+          icon={<Package className="h-4 w-4" />}
+        />
+        <StatCard
+          label="Stock In Today"
+          value={`+${summary.stock_in_today.toLocaleString("id-ID")} pcs`}
+          hint="Barang masuk hari ini"
+          icon={<ArrowDownLeft className="h-4 w-4" />}
+        />
+        <StatCard
+          label="Stock Out Today"
+          value={`-${summary.stock_out_today.toLocaleString("id-ID")} pcs`}
+          hint="Barang keluar hari ini"
+          icon={<ArrowUpRight className="h-4 w-4" />}
+        />
       </div>
+
+      {/* Interactive Analytics, Charts & Filters */}
+      <DashboardAnalytics />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Low Stock Alert */}
-        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <Card className="overflow-hidden">
+          <CardHeader className="flex-row items-center justify-between border-b border-border/70 pb-3.5">
             <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-amber-600" />
-              <h2 className="text-sm font-semibold text-slate-900">
-                Stok Perlu Perhatian ({lowStockList.length})
-              </h2>
+              <AlertTriangle className="h-4 w-4 text-warning" />
+              <CardTitle className="text-sm">
+                Stok Perlu Perhatian ({summary.low_stock_items.length})
+              </CardTitle>
             </div>
             <Link
               href="/inventory"
-              className="text-xs font-medium text-slate-600 hover:text-slate-900"
+              className="text-xs font-medium text-primary hover:underline"
             >
               Lihat Semua
             </Link>
-          </div>
-          {lowStockList.length === 0 ? (
-            <p className="p-6 text-sm text-slate-500 text-center">
-              Semua stok SKU berada di atas batas minimum.
-            </p>
-          ) : (
-            <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
-              {lowStockList.slice(0, 8).map((item) => (
-                <Link
-                  key={item.sku}
-                  href={`/inventory/${encodeURIComponent(item.sku)}`}
-                  className="px-5 py-3 flex items-center justify-between hover:bg-slate-50"
-                >
-                  <div>
-                    <p className="font-mono text-xs font-semibold text-slate-900">
-                      {item.sku}
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      {item.name} · {item.variant}
-                    </p>
-                  </div>
-                  <span
-                    className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
-                      item.qty <= 0
-                        ? "bg-red-50 text-red-700"
-                        : "bg-amber-50 text-amber-700"
-                    }`}
+          </CardHeader>
+          <CardContent className="p-0">
+            {summary.low_stock_items.length === 0 ? (
+              <p className="p-6 text-sm text-muted-foreground text-center">
+                Semua stok SKU berada di atas batas minimum.
+              </p>
+            ) : (
+              <div className="divide-y divide-border/70 max-h-80 overflow-y-auto">
+                {summary.low_stock_items.map((item) => (
+                  <Link
+                    key={item.sku}
+                    href={`/inventory/${encodeURIComponent(item.sku)}`}
+                    className="px-5 py-3 flex items-center justify-between hover:bg-muted/40 transition-colors"
                   >
-                    {item.qty} pcs
-                  </span>
-                </Link>
-              ))}
-            </div>
-          )}
-        </div>
+                    <div>
+                      <p className="font-mono text-xs font-semibold text-foreground">
+                        {item.sku}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {item.product_name} · {item.variant_label}
+                      </p>
+                    </div>
+                    <Badge
+                      variant={item.qty <= 0 ? "destructive" : "warning"}
+                      className="tabular-nums"
+                    >
+                      {item.qty} pcs
+                    </Badge>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
         {/* Recent Activity */}
-        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">
-              Aktivitas Terbaru
-            </h2>
+        <Card className="overflow-hidden">
+          <CardHeader className="flex-row items-center justify-between border-b border-border/70 pb-3.5">
+            <CardTitle className="text-sm">Aktivitas Terbaru</CardTitle>
             {profile.role !== "marketer" && (
               <Link
                 href="/transactions"
-                className="text-xs font-medium text-slate-600 hover:text-slate-900"
+                className="text-xs font-medium text-primary hover:underline"
               >
                 Lihat Ledger
               </Link>
             )}
-          </div>
-          {!recentMovements || recentMovements.length === 0 ? (
-            <p className="p-6 text-sm text-slate-500 text-center">
-              Belum ada aktivitas pergerakan stok.
-            </p>
-          ) : (
-            <div className="divide-y divide-slate-100">
-              {recentMovements.map((m) => {
-                const pv = Array.isArray(m.product_variants)
-                  ? m.product_variants[0]
-                  : m.product_variants;
-                const prof = Array.isArray(m.profiles)
-                  ? m.profiles[0]
-                  : m.profiles;
-
-                return (
-                  <div
-                    key={m.id}
-                    className="px-5 py-3 flex items-center justify-between"
-                  >
-                    <div>
-                      <p className="text-xs font-medium text-slate-900">
-                        <span className="font-mono font-semibold">
-                          {pv?.sku ?? "-"}
-                        </span>{" "}
-                        · {prof?.full_name ?? "-"}
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        {new Date(m.created_at).toLocaleString("id-ID")}
-                      </p>
-                    </div>
-                    <span
-                      className={`text-xs font-semibold ${
-                        m.quantity_delta >= 0
-                          ? "text-emerald-600"
-                          : "text-amber-600"
-                      }`}
-                    >
-                      {m.quantity_delta >= 0
-                        ? `+${m.quantity_delta}`
-                        : m.quantity_delta}{" "}
-                      pcs
-                    </span>
+          </CardHeader>
+          <CardContent className="p-0">
+            {summary.recent_movements.length === 0 ? (
+              <p className="p-6 text-sm text-muted-foreground text-center">
+                Belum ada aktivitas pergerakan stok.
+              </p>
+            ) : (
+              <div className="divide-y divide-border/70">
+              {summary.recent_movements.map((m, idx) => (
+                <div
+                  key={idx}
+                  className="px-5 py-3 flex items-center justify-between"
+                >
+                  <div>
+                    <p className="text-xs font-medium text-foreground">
+                      <span className="font-mono font-semibold">
+                        {m.sku}
+                      </span>{" "}
+                      · {m.user_name}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {new Date(m.created_at).toLocaleString("id-ID")}
+                    </p>
                   </div>
-                );
-              })}
+                  <Badge
+                    variant={m.quantity_delta >= 0 ? "success" : "warning"}
+                    className="tabular-nums"
+                  >
+                    {m.quantity_delta >= 0
+                      ? `+${m.quantity_delta}`
+                      : m.quantity_delta}{" "}
+                    pcs
+                  </Badge>
+                </div>
+              ))}
             </div>
-          )}
-        </div>
+            )}
+          </CardContent>
+        </Card>
       </div>
     </div>
   );

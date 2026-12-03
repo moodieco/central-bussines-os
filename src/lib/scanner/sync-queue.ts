@@ -16,17 +16,22 @@ export interface QueuedScanEvent {
 
 const STORAGE_KEY = "wh_os_scan_queue_v1";
 
+let _memoryCache: QueuedScanEvent[] | null = null;
+
 export function loadScanQueue(): QueuedScanEvent[] {
+  if (_memoryCache !== null) return _memoryCache;
   if (typeof window === "undefined") return [];
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as QueuedScanEvent[]) : [];
+    _memoryCache = raw ? (JSON.parse(raw) as QueuedScanEvent[]) : [];
+    return _memoryCache;
   } catch {
     return [];
   }
 }
 
 export function saveScanQueue(events: QueuedScanEvent[]) {
+  _memoryCache = events;
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(events));

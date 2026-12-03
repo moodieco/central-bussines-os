@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { requireUserProfile } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/rbac";
-import { QuickOutboundScanner } from "@/components/scanner/QuickOutboundScanner";
+import { StockOutModeWrapper } from "@/components/scanner/StockOutModeWrapper";
 import type { CachedSkuInfo } from "@/lib/scanner/scan-engine";
 
 export default async function StockOutPage() {
@@ -19,7 +19,8 @@ export default async function StockOutPage() {
       .select(
         "id, sku, color, size, products ( name ), inventory_balances ( available_qty )"
       )
-      .eq("is_active", true),
+      .eq("is_active", true)
+      .limit(2000),
     supabase
       .from("outbound_sessions")
       .select("id, session_code, destination, status, total_scanned, started_at")
@@ -47,7 +48,7 @@ export default async function StockOutPage() {
   });
 
   return (
-    <QuickOutboundScanner
+    <StockOutModeWrapper
       skuCatalog={skuCatalog}
       initialActiveSession={activeSession ?? null}
     />

@@ -11,12 +11,13 @@ import {
   Loader2,
   Play,
   RefreshCw,
+  RotateCcw,
   Square,
   Wifi,
   WifiOff,
   XCircle,
 } from "lucide-react";
-import { playScanFeedback } from "@/lib/scanner/audio";
+import { playScanFeedback, unlockScanFeedback } from "@/lib/scanner/audio";
 import {
   FrameDeduplicator,
   normalizeScannedSku,
@@ -64,8 +65,14 @@ export function QuickOutboundScanner({
   const [flash, setFlash] = useState<FlashBanner | null>(null);
   const [queue, setQueue] = useState<QueuedScanEvent[]>([]);
   const [isOnline, setIsOnline] = useState(true);
+  const [undoTarget, setUndoTarget] = useState<{
+    sku: string;
+    product_name: string;
+  } | null>(null);
+  const [undoing, setUndoing] = useState(false);
 
   const scannerRef = useRef<unknown>(null);
+  const startingCameraRef = useRef(false);
   const dedupRef = useRef(new FrameDeduplicator());
   const syncingRef = useRef(false);
 
@@ -145,11 +152,13 @@ export function QuickOutboundScanner({
   }, []);
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      flushPendingQueue();
-    }, 3500);
-    return () => clearInterval(timer);
-  }, [flushPendingQueue]);
+    if (queue.some((e) => e.status === "pending")) {
+      const timer = setInterval(() => {
+        flushPendingQueue();
+      }, 3500);
+      return () => clearInterval(timer);
+    }
+  }, [flushPendingQueue, queue]);
 
   const handleDetectedCode = useCallback(
     (rawCode: string) => {
@@ -200,28 +209,47 @@ export function QuickOutboundScanner({
   );
 
   async function startCamera() {
+    if (startingCameraRef.current) return;
+    startingCameraRef.current = true;
     setCameraError(null);
+    unlockScanFeedback();
+
     try {
-      const { Html5Qrcode } = await import("html5-qrcode");
-      const qr = new Html5Qrcode("qr-reader-viewport");
+      await stopCamera();
+
+      const viewport = document.getElementById("qr-reader-viewport");
+      if (viewport) {
+        viewport.innerHTML = "";
+      }
+
+      const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import("html5-qrcode");
+      const qr = new Html5Qrcode("qr-reader-viewport", {
+        formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+        useBarCodeDetectorIfSupported: true,
+        verbose: false,
+      });
       scannerRef.current = qr;
       setCameraActive(true);
 
       await qr.start(
         { facingMode: "environment" },
-        { fps: 15, qrbox: { width: 240, height: 240 } },
+        {
+          fps: 10,  // Reduced from 15 to save CPU on mobile
+          qrbox: { width: 220, height: 220 },
+          aspectRatio: 1,
+        },
         (decodedText) => {
           handleDetectedCode(decodedText);
         },
-        () => {
-          // Ignore per-frame decode misses
-        }
+        () => {}
       );
     } catch {
       setCameraActive(false);
       setCameraError(
         "Tidak dapat mengakses kamera. Pastikan izin kamera aktif atau gunakan HTTPS."
       );
+    } finally {
+      startingCameraRef.current = false;
     }
   }
 
@@ -232,7 +260,15 @@ export function QuickOutboundScanner({
     } | null;
     if (qr?.stop) {
       await qr.stop().catch(() => {});
-      qr.clear?.();
+      try {
+        qr.clear?.();
+      } catch {
+        // Ignore clear errors if DOM already unmounted
+      }
+    }
+    const viewport = document.getElementById("qr-reader-viewport");
+    if (viewport) {
+      viewport.innerHTML = "";
     }
     scannerRef.current = null;
     setCameraActive(false);
@@ -282,6 +318,84 @@ export function QuickOutboundScanner({
       }
     } finally {
       setClosingSession(false);
+    }
+  }
+
+  async function handleConfirmUndo() {
+    if (!session || !undoTarget || undoing) return;
+    setUndoing(true);
+
+    try {
+      // Check if there is an unsynced pending event for this SKU first
+      const pendingIndex = queue.findIndex(
+        (q) =>
+          q.session_id === session.id &&
+          q.sku === undoTarget.sku &&
+          q.status === "pending"
+      );
+
+      if (pendingIndex !== -1) {
+        setQueue((prev) => prev.filter((_, idx) => idx !== pendingIndex));
+        playScanFeedback("success");
+        setFlash({
+          type: "success",
+          title: `Undo -1 · ${undoTarget.product_name}`,
+          subtitle: `${undoTarget.sku} dibatalkan dari antrean sebelum sync`,
+        });
+        setUndoTarget(null);
+        return;
+      }
+
+      const res = await fetch("/api/outbound/undo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          session_id: session.id,
+          sku: undoTarget.sku,
+        }),
+      });
+
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        playScanFeedback("error");
+        setFlash({
+          type: "error",
+          title: `Gagal Undo: ${undoTarget.sku}`,
+          subtitle: json.error ?? "Gagal membatalkan scan",
+        });
+        setUndoTarget(null);
+        return;
+      }
+
+      // Remove one synced event for this SKU from local session summary
+      setQueue((prev) => {
+        const idx = prev.findIndex(
+          (q) =>
+            q.session_id === session.id &&
+            q.sku === undoTarget.sku &&
+            q.status === "synced"
+        );
+        if (idx === -1) return prev;
+        return prev.filter((_, i) => i !== idx);
+      });
+
+      playScanFeedback("success");
+      setFlash({
+        type: "success",
+        title: `Undo -1 · ${undoTarget.product_name}`,
+        subtitle: `${undoTarget.sku} · Stok dikembalikan +1 (Sisa stok: ${json.stock_after ?? "-"})`,
+      });
+      setUndoTarget(null);
+    } catch {
+      playScanFeedback("error");
+      setFlash({
+        type: "error",
+        title: `Gagal Undo: ${undoTarget.sku}`,
+        subtitle: "Koneksi bermasalah. Coba lagi saat online.",
+      });
+      setUndoTarget(null);
+    } finally {
+      setUndoing(false);
     }
   }
 
@@ -444,7 +558,7 @@ export function QuickOutboundScanner({
             <div
               id="qr-reader-viewport"
               className={`w-full overflow-hidden rounded-xl bg-slate-950 ${
-                cameraActive ? "min-h-[260px]" : "hidden"
+                cameraActive ? "h-[320px]" : "hidden"
               }`}
             />
 
@@ -567,14 +681,69 @@ export function QuickOutboundScanner({
                           : ""}
                       </p>
                     </div>
-                    <span className="text-sm font-bold text-slate-900">
-                      {s.count} pcs
-                    </span>
+                    <div className="flex items-center gap-3">
+                      <span className="text-sm font-bold text-slate-900">
+                        {s.count} pcs
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setUndoTarget({
+                            sku: s.sku,
+                            product_name: s.product_name,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-100 transition-colors"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        -1
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
             )}
           </div>
+
+          {/* Undo Confirmation Modal */}
+          {undoTarget && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 px-4">
+              <div className="w-full max-w-sm rounded-2xl bg-white border border-slate-200 shadow-lg p-5 space-y-4">
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900">
+                    Konfirmasi Undo Scan (-1)
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-1">
+                    Kurangi 1 pcs untuk{" "}
+                    <strong className="font-mono text-slate-900">
+                      {undoTarget.sku}
+                    </strong>{" "}
+                    ({undoTarget.product_name})? Stok di database akan langsung
+                    dikembalikan +1 secara realtime.
+                  </p>
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={undoing}
+                    onClick={() => setUndoTarget(null)}
+                    className="px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={undoing}
+                    onClick={handleConfirmUndo}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-red-600 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                  >
+                    {undoing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    Ya, Kurangi (-1)
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>
