@@ -4,26 +4,40 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getUserPlatformContext } from "@/lib/core/context";
 import { recordAuditLog } from "@/lib/core/audit";
 
+const ALL_ROLES = [
+  "owner",
+  "super_admin",
+  "admin",
+  "manager",
+  "supervisor",
+  "staff",
+  "warehouse",
+  "finishing",
+  "marketer",
+  "host_live",
+] as const;
+
+const ALL_APPS = ["warehouse", "finance", "control", "sales"] as const;
+
 const createSchema = z.object({
   email: z.string().email(),
   password: z.string().min(6),
   full_name: z.string().trim().min(2).max(100),
-  role: z.enum(["owner", "admin", "warehouse", "finishing", "marketer"]),
+  role: z.enum(ALL_ROLES),
   position_title: z.string().trim().max(100).optional().nullable(),
   phone: z.string().trim().max(30).optional().nullable(),
   employee_code: z.string().trim().max(40).optional().nullable(),
   branch_id: z.string().uuid().optional().nullable(),
   department_id: z.string().uuid().optional().nullable(),
   role_ids: z.array(z.string().uuid()).optional(),
-  app_keys: z.array(z.enum(["warehouse", "finance", "control"])).optional(),
+  app_keys: z.array(z.enum(ALL_APPS)).optional(),
 });
 
 const updateSchema = z.object({
   id: z.string().uuid(),
+  action: z.enum(["update", "reset_password"]).optional(),
   full_name: z.string().trim().min(2).max(100).optional(),
-  role: z
-    .enum(["owner", "admin", "warehouse", "finishing", "marketer"])
-    .optional(),
+  role: z.enum(ALL_ROLES).optional(),
   is_active: z.boolean().optional(),
   position_title: z.string().trim().max(100).optional().nullable(),
   phone: z.string().trim().max(30).optional().nullable(),
@@ -31,10 +45,10 @@ const updateSchema = z.object({
   branch_id: z.string().uuid().optional().nullable(),
   department_id: z.string().uuid().optional().nullable(),
   role_ids: z.array(z.string().uuid()).optional(),
-  app_keys: z.array(z.enum(["warehouse", "finance", "control"])).optional(),
+  app_keys: z.array(z.enum(ALL_APPS)).optional(),
 });
 
-export async function GET() {
+export async function GET(request: Request) {
   const ctx = await getUserPlatformContext();
   if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -43,22 +57,62 @@ export async function GET() {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
+  const { searchParams } = new URL(request.url);
+  const page = Math.max(1, Number(searchParams.get("page") ?? 1));
+  const pageSize = Math.min(100, Math.max(10, Number(searchParams.get("pageSize") ?? 25)));
+  const search = (searchParams.get("search") ?? "").trim();
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+
   const admin = createAdminClient();
-  const [usersRes, userRolesRes, appAccessRes] = await Promise.all([
-    admin
-      .from("profiles")
-      .select("*")
-      .order("created_at", { ascending: false }),
+
+  let profileQuery = admin
+    .from("profiles")
+    .select(
+      "id, full_name, role, is_active, organization_id, branch_id, department_id, position_title, phone, employee_code, created_at, updated_at",
+      { count: "exact" }
+    )
+    .order("created_at", { ascending: false })
+    .range(from, to);
+
+  if (search) {
+    profileQuery = profileQuery.or(
+      `full_name.ilike.%${search}%,phone.ilike.%${search}%,employee_code.ilike.%${search}%`
+    );
+  }
+
+  const [usersRes, userRolesRes, appAccessRes, authListRes] = await Promise.all([
+    profileQuery,
     admin.from("user_roles").select("user_id, role_id"),
     admin.from("user_app_access").select("user_id, app_key, has_access"),
+    admin.auth.admin.listUsers({ page: 1, perPage: 1000 }),
   ]);
 
   if (usersRes.error) {
     return NextResponse.json({ error: usersRes.error.message }, { status: 500 });
   }
 
+  const authMap = new Map(
+    (authListRes.data?.users ?? []).map((au) => [
+      au.id,
+      { email: au.email ?? null, last_sign_in_at: au.last_sign_in_at ?? null },
+    ])
+  );
+
+  const enrichedUsers = (usersRes.data ?? []).map((u) => {
+    const authInfo = authMap.get(u.id);
+    return {
+      ...u,
+      email: authInfo?.email ?? null,
+      last_sign_in_at: authInfo?.last_sign_in_at ?? null,
+    };
+  });
+
   return NextResponse.json({
-    users: usersRes.data ?? [],
+    users: enrichedUsers,
+    total: usersRes.count ?? enrichedUsers.length,
+    page,
+    pageSize,
     userRoles: userRolesRes.error ? [] : userRolesRes.data ?? [],
     userAppAccess: appAccessRes.error ? [] : appAccessRes.data ?? [],
   });
@@ -69,9 +123,9 @@ export async function POST(request: Request) {
   if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!ctx.permissions.includes("users:manage") || ctx.profile.role !== "owner") {
+  if (!ctx.permissions.includes("users:manage") || !["owner", "super_admin"].includes(ctx.profile.role)) {
     return NextResponse.json(
-      { error: "Hanya Owner yang dapat membuat akun baru" },
+      { error: "Hanya Owner / Super Admin yang dapat membuat akun baru" },
       { status: 403 }
     );
   }
@@ -106,12 +160,12 @@ export async function POST(request: Request) {
 
     const userId = data.user.id;
 
-    // Update extended profile fields (ignore if migration not run)
     await admin
       .from("profiles")
       .update({
         full_name: parsed.data.full_name,
         role: parsed.data.role,
+        organization_id: ctx.profile.organization_id ?? null,
         position_title: parsed.data.position_title ?? null,
         phone: parsed.data.phone ?? null,
         employee_code: parsed.data.employee_code ?? null,
@@ -131,9 +185,8 @@ export async function POST(request: Request) {
     }
 
     if (parsed.data.app_keys) {
-      const allApps = ["warehouse", "finance", "control"] as const;
       await admin.from("user_app_access").upsert(
-        allApps.map((app_key) => ({
+        ALL_APPS.map((app_key) => ({
           user_id: userId,
           app_key,
           has_access: parsed.data.app_keys!.includes(app_key),
@@ -173,9 +226,9 @@ export async function PATCH(request: Request) {
   if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!ctx.permissions.includes("users:manage") || ctx.profile.role !== "owner") {
+  if (!ctx.permissions.includes("users:manage") || !["owner", "super_admin"].includes(ctx.profile.role)) {
     return NextResponse.json(
-      { error: "Hanya Owner yang dapat mengubah user & hak akses" },
+      { error: "Hanya Owner / Super Admin yang dapat mengubah user & hak akses" },
       { status: 403 }
     );
   }
@@ -190,6 +243,43 @@ export async function PATCH(request: Request) {
   }
 
   const admin = createAdminClient();
+
+  if (parsed.data.action === "reset_password") {
+    const { data: authUserRes, error: authErr } = await admin.auth.admin.getUserById(
+      parsed.data.id
+    );
+    if (authErr || !authUserRes.user?.email) {
+      return NextResponse.json(
+        { error: authErr?.message ?? "Email user tidak ditemukan di Supabase Auth" },
+        { status: 404 }
+      );
+    }
+
+    const { data: linkData, error: linkErr } = await admin.auth.admin.generateLink({
+      type: "recovery",
+      email: authUserRes.user.email,
+    });
+
+    if (linkErr) {
+      return NextResponse.json({ error: linkErr.message }, { status: 400 });
+    }
+
+    await recordAuditLog({
+      userId: ctx.profile.id,
+      appKey: "control",
+      action: "USER_PASSWORD_RESET_LINK_GENERATED",
+      entityType: "profiles",
+      entityId: parsed.data.id,
+      metadata: { email: authUserRes.user.email },
+    });
+
+    return NextResponse.json({
+      success: true,
+      recovery_link: linkData?.properties?.action_link ?? null,
+      email: authUserRes.user.email,
+    });
+  }
+
   const profilePatch: Record<string, unknown> = {};
   if (parsed.data.full_name !== undefined) profilePatch.full_name = parsed.data.full_name;
   if (parsed.data.role !== undefined) profilePatch.role = parsed.data.role;
@@ -224,9 +314,8 @@ export async function PATCH(request: Request) {
   }
 
   if (parsed.data.app_keys !== undefined) {
-    const allApps = ["warehouse", "finance", "control"] as const;
     await admin.from("user_app_access").upsert(
-      allApps.map((app_key) => ({
+      ALL_APPS.map((app_key) => ({
         user_id: parsed.data.id,
         app_key,
         has_access: parsed.data.app_keys!.includes(app_key),

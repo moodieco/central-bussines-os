@@ -40,6 +40,48 @@ export const DEFAULT_PLATFORM_APPS: PlatformApp[] = [
     is_enabled: true,
     sort_order: 3,
   },
+  {
+    key: "sales",
+    name: "Sales",
+    description: "Transaksi penjualan, retur, rekonsiliasi outbound, dan analitik",
+    base_path: "/sales",
+    icon: "ShoppingBag",
+    color: "amber",
+    is_enabled: true,
+    sort_order: 4,
+  },
+];
+
+export const SALES_NAV_ITEMS: AppNavItem[] = [
+  {
+    label: "Sales Dashboard",
+    href: "/sales",
+    icon: "LayoutDashboard",
+    group: "Overview",
+    requiredPermission: "sales.view",
+    exact: true,
+  },
+  {
+    label: "Sales Transactions",
+    href: "/sales/transactions",
+    icon: "ShoppingBag",
+    group: "Operations",
+    requiredPermission: "sales.view",
+  },
+  {
+    label: "Sales vs Warehouse",
+    href: "/sales/reconciliation",
+    icon: "GitCompareArrows",
+    group: "Operations",
+    requiredPermission: "sales.reconciliation.view",
+  },
+  {
+    label: "Sales Analytics",
+    href: "/sales/analytics",
+    icon: "BarChart3",
+    group: "Reporting",
+    requiredPermission: "sales.reports.view",
+  },
 ];
 
 export const FINANCE_NAV_ITEMS: AppNavItem[] = [
@@ -76,6 +118,13 @@ export const FINANCE_NAV_ITEMS: AppNavItem[] = [
     label: "Accounts Payable",
     href: "/finance/payables",
     icon: "FileSpreadsheet",
+    group: "Operations",
+    requiredPermission: "finance:read",
+  },
+  {
+    label: "Payroll & Gaji",
+    href: "/finance/payroll",
+    icon: "Users",
     group: "Operations",
     requiredPermission: "finance:read",
   },
@@ -164,6 +213,7 @@ export const CONTROL_NAV_ITEMS: AppNavItem[] = [
 export function detectActiveApp(pathname: string): AppKey {
   if (pathname.startsWith("/finance")) return "finance";
   if (pathname.startsWith("/control")) return "control";
+  if (pathname.startsWith("/sales")) return "sales";
   return "warehouse";
 }
 
@@ -196,6 +246,19 @@ export const ALL_PERMISSION_GROUPS: {
       { key: "finance:approve", label: "Finance Approve", description: "Setujui transaksi & rekonsiliasi" },
       { key: "hpp:manage", label: "Cost & HPP Manage", description: "Input & kelola versi HPP & batch" },
       { key: "accounting:post", label: "Accounting Post", description: "Posting jurnal & tutup periode" },
+    ],
+  },
+  {
+    appKey: "sales",
+    appLabel: "Sales",
+    permissions: [
+      { key: "sales.view", label: "Sales View", description: "Lihat dashboard & transaksi penjualan" },
+      { key: "sales.transaction.create", label: "Create Sales", description: "Buat order penjualan baru" },
+      { key: "sales.transaction.edit", label: "Edit Sales", description: "Edit transaksi penjualan" },
+      { key: "sales.transaction.cancel", label: "Cancel / Return Sales", description: "Batalkan order & proses retur" },
+      { key: "sales.discount.manage", label: "Manage Discounts", description: "Atur diskon penjualan" },
+      { key: "sales.reports.view", label: "Sales Analytics", description: "Lihat laporan & analitik penjualan" },
+      { key: "sales.reconciliation.view", label: "Sales vs Warehouse", description: "Lihat dashboard rekonsiliasi outbound" },
     ],
   },
   {

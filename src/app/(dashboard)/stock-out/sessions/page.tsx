@@ -4,6 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { requireUserProfile } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/rbac";
+import { formatDateTime } from "@/lib/core/format";
 
 export default async function OutboundSessionsPage() {
   const profile = await requireUserProfile();
@@ -85,8 +86,8 @@ export default async function OutboundSessionsPage() {
                           {s.status}
                         </span>
                       </td>
-                      <td className="px-5 py-3 text-xs text-slate-500">
-                        {new Date(s.started_at).toLocaleString("id-ID")}
+                      <td className="px-5 py-3 text-xs text-muted-foreground tabular-nums">
+                        {formatDateTime(s.started_at)}
                       </td>
                     </tr>
                   );

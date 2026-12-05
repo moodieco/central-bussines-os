@@ -2,6 +2,8 @@ import { redirect } from "next/navigation";
 import { AlertTriangle } from "lucide-react";
 import { getUserProfileState } from "@/lib/auth/session";
 import { getUserPlatformContext } from "@/lib/core/context";
+import { getUserPreferencesServer } from "@/lib/preferences/server";
+import { PreferencesProvider } from "@/components/providers/PreferencesProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { SignOutButton } from "@/components/auth/SignOutButton";
 
@@ -76,11 +78,16 @@ export default async function DashboardLayout({
     );
   }
 
-  const platformContext = await getUserPlatformContext();
+  const [platformContext, initialPreferences] = await Promise.all([
+    getUserPlatformContext(),
+    getUserPreferencesServer(profile.id),
+  ]);
 
   return (
-    <AppShell profile={profile} platformContext={platformContext}>
-      {children}
-    </AppShell>
+    <PreferencesProvider initialPreferences={initialPreferences}>
+      <AppShell profile={profile} platformContext={platformContext}>
+        {children}
+      </AppShell>
+    </PreferencesProvider>
   );
 }

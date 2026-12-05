@@ -9,7 +9,7 @@ export function Card({
     <div
       data-slot="card"
       className={cn(
-        "flex flex-col rounded-xl border border-border/80 bg-card text-card-foreground shadow-surface",
+        "flex flex-col rounded-[20px] border border-border/50 bg-card text-card-foreground shadow-surface transition-shadow duration-200",
         className
       )}
       {...props}
@@ -83,7 +83,7 @@ export function CardFooter({
     <div
       data-slot="card-footer"
       className={cn(
-        "flex items-center border-t border-border/70 bg-muted/35 px-5 py-3 text-xs text-muted-foreground rounded-b-xl",
+        "flex items-center border-t border-border/50 bg-muted/25 px-5 py-3 text-xs text-muted-foreground rounded-b-[20px]",
         className
       )}
       {...props}

@@ -24,24 +24,36 @@ const approveHppSchema = z.object({
   action: z.enum(["approve", "reject"]),
 });
 
-export async function GET() {
+export async function GET(request: Request) {
   const ctx = await getUserPlatformContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!ctx.permissions.includes("finance:read")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
+  const { searchParams } = new URL(request.url);
+  const page = Math.max(1, Number(searchParams.get("page")) || 1);
+  const pageSize = Math.min(100, Math.max(10, Number(searchParams.get("pageSize")) || 50));
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+
   const admin = createAdminClient();
-  const { data, error } = await admin
+  const { data, error, count } = await admin
     .from("hpp_versions")
     .select(
-      "*, product_variants ( id, sku, color, size, products ( name, product_code ) )"
+      "id, variant_id, version_no, cost_type, unit_cost, cost_components, effective_date, change_reason, approval_status, is_current, created_at, product_variants ( id, sku, color, size, products ( name, product_code ) )",
+      { count: "exact" }
     )
     .order("created_at", { ascending: false })
-    .limit(300);
+    .range(from, to);
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ versions: data ?? [] });
+  return NextResponse.json({
+    versions: data ?? [],
+    total: count ?? (data?.length ?? 0),
+    page,
+    pageSize,
+  });
 }
 
 export async function POST(request: Request) {

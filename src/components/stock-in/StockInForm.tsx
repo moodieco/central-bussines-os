@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowDownLeft, CheckCircle2, Plus, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { AlertTriangle, ArrowDownLeft, CheckCircle2, ExternalLink, Plus, Trash2 } from "lucide-react";
+import { formatDateTime, formatIDR } from "@/lib/core/format";
 
 interface VariantOption {
   id: string;
@@ -10,6 +12,8 @@ interface VariantOption {
   size: string;
   product_name: string;
   available_qty: number;
+  has_hpp?: boolean;
+  latest_hpp?: number | null;
 }
 
 interface RecentStockIn {
@@ -299,20 +303,64 @@ export function StockInForm({
                   </div>
 
                   {selected && (
-                    <p className="text-xs text-slate-500">
-                      Stok saat ini:{" "}
-                      <strong className="text-slate-800">
-                        {selected.available_qty} pcs
-                      </strong>{" "}
-                      → Setelah masuk:{" "}
-                      <strong className="text-emerald-700">
-                        {projected} pcs
-                      </strong>
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <p className="text-slate-500">
+                        Stok saat ini:{" "}
+                        <strong className="text-slate-800">
+                          {selected.available_qty} pcs
+                        </strong>{" "}
+                        → Setelah masuk:{" "}
+                        <strong className="text-emerald-700">
+                          {projected} pcs
+                        </strong>
+                        {selected.has_hpp !== false && selected.latest_hpp ? (
+                          <span className="ml-2 text-muted-foreground">
+                            · HPP: <strong className="text-foreground">{formatIDR(selected.latest_hpp)}</strong>
+                          </span>
+                        ) : null}
+                      </p>
+                      {selected.has_hpp === false && (
+                        <Link
+                          href={`/finance/hpp?variantId=${selected.id}`}
+                          className="inline-flex items-center gap-1 font-medium text-destructive hover:underline"
+                        >
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                          Belum ada HPP · Input di Finance
+                          <ExternalLink className="h-3 w-3" />
+                        </Link>
+                      )}
+                    </div>
                   )}
                 </div>
               );
             })}
+
+            {items.some((i) => {
+              const v = variants.find((x) => x.id === i.variant_id);
+              return v && v.has_hpp === false;
+            }) && (
+              <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-xs text-destructive space-y-1.5">
+                <p className="font-semibold flex items-center gap-1.5">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  Stock cannot be added because this product does not have an HPP. Please enter the HPP in Finance first.
+                </p>
+                <div className="flex flex-wrap gap-2 pt-0.5">
+                  {items
+                    .map((i) => variants.find((x) => x.id === i.variant_id))
+                    .filter((v): v is VariantOption => Boolean(v && v.has_hpp === false))
+                    .map((v) => (
+                      <Link
+                        key={v.id}
+                        href={`/finance/hpp?variantId=${v.id}`}
+                        className="inline-flex items-center gap-1 rounded-md bg-background px-2 py-1 font-mono font-medium text-foreground border border-border hover:border-primary"
+                      >
+                        Input HPP {v.sku}
+                        <ExternalLink className="h-3 w-3" />
+                      </Link>
+                    ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -372,8 +420,8 @@ export function StockInForm({
                     <span className="font-mono text-xs font-semibold text-slate-900">
                       {tx.reference_no}
                     </span>
-                    <span className="text-[11px] text-slate-500">
-                      {new Date(tx.created_at).toLocaleString("id-ID")}
+                    <span className="text-[11px] text-muted-foreground tabular-nums">
+                      {formatDateTime(tx.created_at)}
                     </span>
                   </div>
                   <div className="space-y-0.5">

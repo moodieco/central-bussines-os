@@ -13,8 +13,9 @@ import type {
 } from "@/types/domain";
 
 function getLegacyAccessibleAppKeys(role: UserRole): AppKey[] {
-  if (role === "owner") return ["warehouse", "finance", "control"];
-  if (role === "admin") return ["warehouse", "control"];
+  if (role === "owner") return ["warehouse", "finance", "control", "sales"];
+  if (role === "admin") return ["warehouse", "control", "sales"];
+  if (role === "host_live") return ["sales"];
   return ["warehouse"];
 }
 
@@ -33,7 +34,7 @@ export const getUserPlatformContext = cache(
       const [appsRes, accessRes, userRolesRes] = await Promise.all([
         supabase
           .from("platform_apps")
-          .select("*")
+          .select("key, name, description, base_path, icon, color, is_enabled, sort_order")
           .eq("is_enabled", true)
           .order("sort_order", { ascending: true }),
         supabase
@@ -77,11 +78,14 @@ export const getUserPlatformContext = cache(
         return legacyApps.includes(app.key);
       });
 
-      const permSet = new Set<Permission>(legacyPerms);
+      const hasDbRoles = (userRolesRes.data ?? []).length > 0;
+      const permSet = new Set<Permission>(
+        profile.role === "owner" || !hasDbRoles ? legacyPerms : []
+      );
       const approvalSet = new Set<Permission>(
         profile.role === "owner" ? legacyPerms : []
       );
-      const roleCodes = new Set<string>([profile.role]);
+      const roleCodes = new Set<string>(hasDbRoles ? [] : [profile.role]);
       const roleNames = new Set<string>();
 
       for (const ur of userRolesRes.data ?? []) {

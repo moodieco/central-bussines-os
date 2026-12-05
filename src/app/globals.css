@@ -3,139 +3,460 @@
 @tailwind utilities;
 
 /*
- * Central Business OS — Chronicle Design System
- * Cool-slate neutrals with per-application accent identity:
- *   Warehouse: Blue | Finance: Emerald | Central Control: Violet
+ * Central Business OS — Soft Bento Enterprise Design System
+ * Soft off-white & mint-neutral surfaces with per-application accent identity:
+ *   Warehouse: Pastel Yellow + Charcoal
+ *   Finance: Soft Mint + Emerald
+ *   Sales: Soft Coral + Pastel Yellow
+ *   Central Control: Mint + Charcoal + Soft Violet
  */
 :root {
-  --background: 214 32% 97%;
-  --foreground: 222 47% 11%;
-  --page: 214 32% 97%;
+  --background: 210 20% 97%;
+  --foreground: 220 18% 14%;
+  --page: 210 20% 97%;
 
   --card: 0 0% 100%;
-  --card-foreground: 222 47% 11%;
+  --card-foreground: 220 18% 14%;
   --popover: 0 0% 100%;
-  --popover-foreground: 222 47% 11%;
+  --popover-foreground: 220 18% 14%;
 
-  --primary: 221 83% 53%;
-  --primary-foreground: 210 40% 98%;
-  --secondary: 214 24% 94%;
-  --secondary-foreground: 222 47% 14%;
-  --muted: 214 24% 95%;
-  --muted-foreground: 215 19% 44%;
-  --accent: 221 60% 95%;
-  --accent-foreground: 221 72% 40%;
+  --primary: 43 92% 50%;
+  --primary-foreground: 220 20% 13%;
+  --secondary: 210 18% 94%;
+  --secondary-foreground: 220 18% 18%;
+  --muted: 210 18% 95%;
+  --muted-foreground: 220 10% 46%;
+  --accent: 46 90% 92%;
+  --accent-foreground: 220 20% 18%;
 
-  --destructive: 0 72% 51%;
+  --destructive: 0 74% 56%;
   --destructive-foreground: 0 0% 98%;
-  --success: 152 69% 36%;
+  --success: 158 64% 38%;
   --success-foreground: 0 0% 98%;
-  --warning: 38 92% 44%;
-  --warning-foreground: 32 81% 20%;
-  --info: 210 85% 46%;
+  --warning: 38 92% 48%;
+  --warning-foreground: 32 81% 18%;
+  --info: 210 82% 52%;
   --info-foreground: 0 0% 98%;
 
-  --border: 214 22% 89%;
-  --input: 214 22% 86%;
-  --ring: 221 83% 53%;
+  --border: 216 16% 90%;
+  --input: 216 16% 87%;
+  --ring: 220 18% 22%;
 
-  --sidebar: 214 28% 95.5%;
-  --sidebar-foreground: 222 47% 11%;
-  --sidebar-primary: 221 83% 53%;
-  --sidebar-primary-foreground: 210 40% 98%;
-  --sidebar-accent: 214 24% 91%;
-  --sidebar-accent-foreground: 222 47% 11%;
-  --sidebar-border: 214 22% 89%;
+  /* Soft Mint-neutral Sidebar */
+  --sidebar: 156 24% 95%;
+  --sidebar-foreground: 220 18% 14%;
+  --sidebar-primary: 220 18% 16%;
+  --sidebar-primary-foreground: 0 0% 98%;
+  --sidebar-accent: 156 22% 89%;
+  --sidebar-accent-foreground: 220 18% 14%;
+  --sidebar-border: 156 16% 88%;
 
-  --surface-shadow: 0 0 0 1px rgb(15 23 42 / 0.05), 0 1px 2px rgb(15 23 42 / 0.04);
-  --surface-shadow-raised: 0 0 0 1px rgb(15 23 42 / 0.06), 0 12px 28px -16px rgb(15 23 42 / 0.25);
+  /* Soft Bento Pastel Tokens */
+  --bento-mint: 156 52% 92%;
+  --bento-yellow: 46 92% 90%;
+  --bento-blue: 210 86% 93%;
+  --bento-coral: 10 88% 93%;
+  --bento-violet: 262 72% 94%;
+
+  --surface-elevated: 0 0% 100%;
+  --surface-muted: 210 18% 94%;
+  --chart-1: 210 82% 58%;
+  --chart-2: 158 62% 46%;
+  --chart-3: 43 92% 52%;
+  --chart-4: 10 82% 60%;
+  --chart-5: 262 68% 58%;
+
+  --surface-shadow: 0 1px 2px rgb(15 23 42 / 0.03), 0 8px 24px -14px rgb(15 23 42 / 0.08);
+  --surface-shadow-raised: 0 2px 6px rgb(15 23 42 / 0.04), 0 18px 38px -16px rgb(15 23 42 / 0.16);
 }
 
 .dark {
-  --background: 222 36% 9%;
-  --foreground: 213 31% 94%;
-  --page: 222 36% 9%;
+  --background: 220 14% 9%;
+  --foreground: 210 20% 94%;
+  --page: 220 14% 9%;
 
-  --card: 222 32% 12.5%;
-  --card-foreground: 213 31% 94%;
-  --popover: 222 32% 14%;
-  --popover-foreground: 213 31% 94%;
+  --card: 220 13% 12.5%;
+  --card-foreground: 210 20% 94%;
+  --popover: 220 13% 14%;
+  --popover-foreground: 210 20% 94%;
 
-  --primary: 217 91% 60%;
-  --primary-foreground: 222 47% 11%;
-  --secondary: 222 26% 17%;
-  --secondary-foreground: 213 31% 94%;
-  --muted: 222 26% 16%;
-  --muted-foreground: 215 20% 66%;
-  --accent: 221 40% 20%;
-  --accent-foreground: 217 91% 76%;
+  --primary: 45 92% 60%;
+  --primary-foreground: 220 20% 11%;
+  --secondary: 220 12% 17%;
+  --secondary-foreground: 210 18% 92%;
+  --muted: 220 12% 16%;
+  --muted-foreground: 220 10% 62%;
+  --accent: 45 45% 20%;
+  --accent-foreground: 46 90% 82%;
 
   --destructive: 0 72% 62%;
   --destructive-foreground: 0 0% 98%;
-  --success: 152 60% 52%;
-  --success-foreground: 152 60% 10%;
-  --warning: 42 90% 58%;
+  --success: 156 58% 54%;
+  --success-foreground: 156 60% 10%;
+  --warning: 42 90% 60%;
   --warning-foreground: 38 60% 12%;
-  --info: 210 80% 62%;
+  --info: 210 80% 64%;
   --info-foreground: 210 60% 12%;
 
-  --border: 222 24% 20%;
-  --input: 222 24% 23%;
-  --ring: 217 91% 60%;
+  --border: 220 12% 20%;
+  --input: 220 12% 23%;
+  --ring: 45 92% 60%;
 
-  --sidebar: 222 38% 8%;
-  --sidebar-foreground: 213 31% 94%;
-  --sidebar-primary: 217 91% 60%;
-  --sidebar-primary-foreground: 222 47% 11%;
-  --sidebar-accent: 222 26% 16%;
-  --sidebar-accent-foreground: 213 31% 96%;
-  --sidebar-border: 222 24% 18%;
+  --sidebar: 220 15% 7.5%;
+  --sidebar-foreground: 210 20% 93%;
+  --sidebar-primary: 45 92% 60%;
+  --sidebar-primary-foreground: 220 20% 11%;
+  --sidebar-accent: 220 12% 14%;
+  --sidebar-accent-foreground: 210 20% 96%;
+  --sidebar-border: 220 12% 16%;
 
-  --surface-shadow: 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.35);
-  --surface-shadow-raised: 0 0 0 1px rgb(255 255 255 / 0.08), 0 16px 36px -18px rgb(0 0 0 / 0.7);
+  --bento-mint: 156 32% 18%;
+  --bento-yellow: 45 40% 19%;
+  --bento-blue: 210 38% 19%;
+  --bento-coral: 10 38% 19%;
+  --bento-violet: 262 34% 20%;
+
+  --surface-elevated: 220 13% 15%;
+  --surface-muted: 220 12% 14%;
+  --chart-1: 210 80% 66%;
+  --chart-2: 156 58% 56%;
+  --chart-3: 45 90% 62%;
+  --chart-4: 12 82% 66%;
+  --chart-5: 262 78% 72%;
+
+  --surface-shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 10px 26px -14px rgb(0 0 0 / 0.55);
+  --surface-shadow-raised: 0 4px 10px rgb(0 0 0 / 0.45), 0 20px 40px -16px rgb(0 0 0 / 0.72);
   color-scheme: dark;
 }
 
-/* Subtle per-application identity (Warehouse: Blue, Finance: Emerald, Central Control: Violet) */
-[data-app="warehouse"] {
-  --primary: 221 83% 53%;
-  --ring: 221 83% 53%;
-  --sidebar-primary: 221 83% 53%;
+/* ============================================================
+ * CORBEL-INSPIRED 4-PALETTE THEME ENGINE
+ * Palettes: pastel (default), mono, ocean, sage
+ * ============================================================ */
+
+/* 1. MONO PALETTE (#121212 / #FFFFFF / #E2E2DE / #A6A6A1) */
+[data-palette="mono"] {
+  --background: 60 6% 96%;
+  --foreground: 0 0% 7%;
+  --page: 60 6% 96%;
+  --card: 0 0% 100%;
+  --card-foreground: 0 0% 7%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 0 0% 7%;
+  --primary: 0 0% 7%;
+  --primary-foreground: 0 0% 99%;
+  --secondary: 60 5% 91%;
+  --secondary-foreground: 0 0% 12%;
+  --muted: 60 6% 92%;
+  --muted-foreground: 60 2% 42%;
+  --accent: 60 7% 88%;
+  --accent-foreground: 0 0% 8%;
+  --border: 60 5% 87%;
+  --input: 60 5% 84%;
+  --ring: 0 0% 14%;
+  --sidebar: 60 6% 93%;
+  --sidebar-foreground: 0 0% 8%;
+  --sidebar-primary: 0 0% 7%;
+  --sidebar-primary-foreground: 0 0% 99%;
+  --sidebar-accent: 60 7% 87%;
+  --sidebar-accent-foreground: 0 0% 7%;
+  --sidebar-border: 60 6% 85%;
+  --bento-mint: 60 6% 91%;
+  --bento-yellow: 60 8% 89%;
+  --bento-blue: 60 4% 92%;
+  --bento-coral: 0 0% 91%;
+  --bento-violet: 60 5% 90%;
+  --surface-elevated: 0 0% 100%;
+  --surface-muted: 60 5% 91%;
+  --chart-1: 0 0% 12%;
+  --chart-2: 60 3% 38%;
+  --chart-3: 60 4% 58%;
+  --chart-4: 60 6% 74%;
+  --chart-5: 0 0% 25%;
 }
-.dark [data-app="warehouse"] {
-  --primary: 217 91% 60%;
-  --ring: 217 91% 60%;
-  --sidebar-primary: 217 91% 60%;
+.dark[data-palette="mono"] {
+  --background: 0 0% 7%;
+  --foreground: 60 6% 94%;
+  --page: 0 0% 7%;
+  --card: 0 0% 10.5%;
+  --card-foreground: 60 6% 94%;
+  --popover: 0 0% 12%;
+  --popover-foreground: 60 6% 94%;
+  --primary: 60 8% 92%;
+  --primary-foreground: 0 0% 7%;
+  --secondary: 0 0% 15%;
+  --secondary-foreground: 60 6% 90%;
+  --muted: 0 0% 14%;
+  --muted-foreground: 60 3% 62%;
+  --accent: 0 0% 18%;
+  --accent-foreground: 60 8% 92%;
+  --border: 0 0% 19%;
+  --input: 0 0% 22%;
+  --ring: 60 8% 86%;
+  --sidebar: 0 0% 5.5%;
+  --sidebar-foreground: 60 6% 92%;
+  --sidebar-primary: 60 8% 92%;
+  --sidebar-primary-foreground: 0 0% 7%;
+  --sidebar-accent: 0 0% 13%;
+  --sidebar-accent-foreground: 60 6% 95%;
+  --sidebar-border: 0 0% 15%;
+  --bento-mint: 0 0% 16%;
+  --bento-yellow: 60 4% 17%;
+  --bento-blue: 0 0% 15%;
+  --bento-coral: 0 0% 17%;
+  --bento-violet: 0 0% 16%;
+  --surface-elevated: 0 0% 13%;
+  --surface-muted: 0 0% 13%;
+  --chart-1: 60 8% 90%;
+  --chart-2: 60 4% 70%;
+  --chart-3: 60 3% 52%;
+  --chart-4: 0 0% 36%;
+  --chart-5: 60 6% 78%;
 }
 
-[data-app="finance"] {
-  --primary: 160 84% 39%;
-  --ring: 160 84% 39%;
-  --accent: 160 55% 94%;
-  --accent-foreground: 160 84% 28%;
-  --sidebar-primary: 160 84% 39%;
+/* 2. OCEAN PALETTE (#173F5F / #9FCBEF / #9FDCE0 / #8FC6D6) */
+[data-palette="ocean"] {
+  --background: 204 38% 96%;
+  --foreground: 207 60% 15%;
+  --page: 204 38% 96%;
+  --card: 0 0% 100%;
+  --card-foreground: 207 60% 15%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 207 60% 15%;
+  --primary: 207 61% 23%;
+  --primary-foreground: 0 0% 99%;
+  --secondary: 204 36% 91%;
+  --secondary-foreground: 207 58% 18%;
+  --muted: 204 32% 93%;
+  --muted-foreground: 206 24% 43%;
+  --accent: 205 68% 88%;
+  --accent-foreground: 207 61% 20%;
+  --border: 204 28% 87%;
+  --input: 204 26% 84%;
+  --ring: 207 61% 28%;
+  --sidebar: 204 42% 93%;
+  --sidebar-foreground: 207 60% 16%;
+  --sidebar-primary: 207 61% 23%;
+  --sidebar-primary-foreground: 0 0% 99%;
+  --sidebar-accent: 204 45% 86%;
+  --sidebar-accent-foreground: 207 60% 15%;
+  --sidebar-border: 204 30% 85%;
+  --bento-mint: 184 52% 88%;
+  --bento-yellow: 204 68% 89%;
+  --bento-blue: 206 72% 88%;
+  --bento-coral: 194 48% 86%;
+  --bento-violet: 212 58% 90%;
+  --surface-elevated: 0 0% 100%;
+  --surface-muted: 204 32% 92%;
+  --chart-1: 207 61% 23%;
+  --chart-2: 206 70% 62%;
+  --chart-3: 184 52% 62%;
+  --chart-4: 194 46% 56%;
+  --chart-5: 210 50% 42%;
 }
-.dark [data-app="finance"] {
-  --primary: 158 64% 52%;
-  --ring: 158 64% 52%;
-  --accent: 160 40% 18%;
-  --accent-foreground: 158 64% 72%;
-  --sidebar-primary: 158 64% 52%;
+.dark[data-palette="ocean"] {
+  --background: 209 48% 8%;
+  --foreground: 203 38% 94%;
+  --page: 209 48% 8%;
+  --card: 208 42% 11.5%;
+  --card-foreground: 203 38% 94%;
+  --popover: 208 42% 13%;
+  --popover-foreground: 203 38% 94%;
+  --primary: 205 74% 72%;
+  --primary-foreground: 208 56% 12%;
+  --secondary: 208 34% 16%;
+  --secondary-foreground: 203 32% 90%;
+  --muted: 208 32% 15%;
+  --muted-foreground: 203 22% 64%;
+  --accent: 207 42% 20%;
+  --accent-foreground: 203 68% 86%;
+  --border: 208 30% 19%;
+  --input: 208 28% 22%;
+  --ring: 205 74% 72%;
+  --sidebar: 209 52% 6.5%;
+  --sidebar-foreground: 203 36% 92%;
+  --sidebar-primary: 205 74% 72%;
+  --sidebar-primary-foreground: 208 56% 12%;
+  --sidebar-accent: 208 36% 14%;
+  --sidebar-accent-foreground: 203 40% 95%;
+  --sidebar-border: 208 32% 16%;
+  --bento-mint: 186 36% 18%;
+  --bento-yellow: 205 42% 19%;
+  --bento-blue: 208 44% 19%;
+  --bento-coral: 195 36% 18%;
+  --bento-violet: 212 38% 20%;
+  --surface-elevated: 208 40% 14%;
+  --surface-muted: 208 34% 14%;
+  --chart-1: 205 74% 72%;
+  --chart-2: 184 54% 66%;
+  --chart-3: 194 50% 62%;
+  --chart-4: 207 52% 48%;
+  --chart-5: 200 62% 76%;
 }
 
-[data-app="control"] {
-  --primary: 263 70% 50%;
-  --ring: 263 70% 50%;
-  --accent: 263 60% 95%;
-  --accent-foreground: 263 70% 42%;
-  --sidebar-primary: 263 70% 50%;
+/* 3. SAGE PALETTE (#234A3A / #BFE0C4 / #ECE2A8 / #E9C9A7) */
+[data-palette="sage"] {
+  --background: 132 18% 96%;
+  --foreground: 155 36% 16%;
+  --page: 132 18% 96%;
+  --card: 0 0% 100%;
+  --card-foreground: 155 36% 16%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 155 36% 16%;
+  --primary: 155 36% 21%;
+  --primary-foreground: 0 0% 99%;
+  --secondary: 130 18% 91%;
+  --secondary-foreground: 155 34% 18%;
+  --muted: 128 16% 93%;
+  --muted-foreground: 145 12% 42%;
+  --accent: 129 36% 86%;
+  --accent-foreground: 155 36% 18%;
+  --border: 130 14% 87%;
+  --input: 130 14% 84%;
+  --ring: 155 36% 25%;
+  --sidebar: 132 22% 93%;
+  --sidebar-foreground: 155 36% 16%;
+  --sidebar-primary: 155 36% 21%;
+  --sidebar-primary-foreground: 0 0% 99%;
+  --sidebar-accent: 130 24% 86%;
+  --sidebar-accent-foreground: 155 36% 15%;
+  --sidebar-border: 130 16% 85%;
+  --bento-mint: 129 36% 86%;
+  --bento-yellow: 51 64% 86%;
+  --bento-blue: 150 28% 88%;
+  --bento-coral: 31 60% 85%;
+  --bento-violet: 95 26% 88%;
+  --surface-elevated: 0 0% 100%;
+  --surface-muted: 130 16% 92%;
+  --chart-1: 155 36% 21%;
+  --chart-2: 129 38% 58%;
+  --chart-3: 51 60% 62%;
+  --chart-4: 31 56% 62%;
+  --chart-5: 145 28% 42%;
 }
-.dark [data-app="control"] {
-  --primary: 263 83% 68%;
-  --ring: 263 83% 68%;
-  --accent: 263 40% 22%;
-  --accent-foreground: 263 83% 82%;
-  --sidebar-primary: 263 83% 68%;
+.dark[data-palette="sage"] {
+  --background: 154 24% 8%;
+  --foreground: 130 20% 93%;
+  --page: 154 24% 8%;
+  --card: 154 20% 11.5%;
+  --card-foreground: 130 20% 93%;
+  --popover: 154 20% 13%;
+  --popover-foreground: 130 20% 93%;
+  --primary: 129 38% 72%;
+  --primary-foreground: 155 42% 11%;
+  --secondary: 154 18% 16%;
+  --secondary-foreground: 130 18% 90%;
+  --muted: 154 16% 15%;
+  --muted-foreground: 135 12% 62%;
+  --accent: 152 24% 20%;
+  --accent-foreground: 129 40% 84%;
+  --border: 154 16% 19%;
+  --input: 154 16% 22%;
+  --ring: 129 38% 72%;
+  --sidebar: 155 26% 6.5%;
+  --sidebar-foreground: 130 18% 91%;
+  --sidebar-primary: 129 38% 72%;
+  --sidebar-primary-foreground: 155 42% 11%;
+  --sidebar-accent: 154 18% 14%;
+  --sidebar-accent-foreground: 130 20% 95%;
+  --sidebar-border: 154 16% 16%;
+  --bento-mint: 145 24% 18%;
+  --bento-yellow: 51 28% 19%;
+  --bento-blue: 154 22% 18%;
+  --bento-coral: 31 28% 19%;
+  --bento-violet: 120 18% 18%;
+  --surface-elevated: 154 20% 14%;
+  --surface-muted: 154 18% 14%;
+  --chart-1: 129 40% 72%;
+  --chart-2: 51 58% 68%;
+  --chart-3: 31 54% 68%;
+  --chart-4: 155 34% 46%;
+  --chart-5: 140 30% 58%;
+}
+
+/* Per-application Soft Bento accent identity (active under Pastel palette or default) */
+[data-palette="pastel"] [data-app="warehouse"],
+:root:not([data-palette]) [data-app="warehouse"] {
+  --primary: 43 92% 50%;
+  --primary-foreground: 220 20% 13%;
+  --ring: 43 92% 50%;
+  --accent: 46 90% 91%;
+  --accent-foreground: 220 20% 16%;
+  --sidebar-primary: 220 18% 16%;
+  --sidebar-primary-foreground: 46 92% 88%;
+}
+.dark[data-palette="pastel"] [data-app="warehouse"],
+.dark:not([data-palette]) [data-app="warehouse"] {
+  --primary: 45 92% 60%;
+  --primary-foreground: 220 20% 11%;
+  --ring: 45 92% 60%;
+  --accent: 45 45% 20%;
+  --accent-foreground: 46 92% 84%;
+  --sidebar-primary: 45 92% 60%;
+  --sidebar-primary-foreground: 220 20% 11%;
+}
+
+[data-palette="pastel"] [data-app="finance"],
+:root:not([data-palette]) [data-app="finance"] {
+  --primary: 158 72% 38%;
+  --primary-foreground: 0 0% 99%;
+  --ring: 158 72% 38%;
+  --accent: 156 54% 91%;
+  --accent-foreground: 158 78% 24%;
+  --sidebar-primary: 158 72% 38%;
+  --sidebar-primary-foreground: 0 0% 99%;
+}
+.dark[data-palette="pastel"] [data-app="finance"],
+.dark:not([data-palette]) [data-app="finance"] {
+  --primary: 158 62% 54%;
+  --primary-foreground: 158 60% 10%;
+  --ring: 158 62% 54%;
+  --accent: 158 38% 19%;
+  --accent-foreground: 158 64% 78%;
+  --sidebar-primary: 158 62% 54%;
+  --sidebar-primary-foreground: 158 60% 10%;
+}
+
+[data-palette="pastel"] [data-app="sales"],
+:root:not([data-palette]) [data-app="sales"] {
+  --primary: 10 82% 58%;
+  --primary-foreground: 0 0% 99%;
+  --ring: 10 82% 58%;
+  --accent: 12 88% 92%;
+  --accent-foreground: 10 72% 32%;
+  --sidebar-primary: 10 82% 58%;
+  --sidebar-primary-foreground: 0 0% 99%;
+}
+.dark[data-palette="pastel"] [data-app="sales"],
+.dark:not([data-palette]) [data-app="sales"] {
+  --primary: 12 86% 65%;
+  --primary-foreground: 12 40% 10%;
+  --ring: 12 86% 65%;
+  --accent: 12 42% 20%;
+  --accent-foreground: 12 86% 82%;
+  --sidebar-primary: 12 86% 65%;
+  --sidebar-primary-foreground: 12 40% 10%;
+}
+
+[data-palette="pastel"] [data-app="control"],
+:root:not([data-palette]) [data-app="control"] {
+  --primary: 262 68% 54%;
+  --primary-foreground: 0 0% 99%;
+  --ring: 262 68% 54%;
+  --accent: 262 68% 93%;
+  --accent-foreground: 262 64% 34%;
+  --sidebar-primary: 220 18% 16%;
+  --sidebar-primary-foreground: 262 80% 92%;
+}
+.dark[data-palette="pastel"] [data-app="control"],
+.dark:not([data-palette]) [data-app="control"] {
+  --primary: 262 82% 70%;
+  --primary-foreground: 262 40% 12%;
+  --ring: 262 82% 70%;
+  --accent: 262 38% 21%;
+  --accent-foreground: 262 82% 85%;
+  --sidebar-primary: 262 82% 70%;
+  --sidebar-primary-foreground: 262 40% 12%;
 }
 
 @layer base {
@@ -235,4 +556,32 @@
 
 #qr-reader-viewport video ~ video {
   display: none !important;
+}
+
+/* Shared 16-Column Responsive Bento Dashboard Widget Grid */
+.cbos-widget-grid {
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  grid-auto-rows: minmax(82px, auto);
+  gap: 1.125rem;
+}
+
+@media (min-width: 640px) {
+  .cbos-widget-grid {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+  .cbos-widget-item {
+    grid-column: span var(--ww-tablet, 4) / span var(--ww-tablet, 4);
+    grid-row: span var(--wh, 2) / span var(--wh, 2);
+  }
+}
+
+@media (min-width: 1024px) {
+  .cbos-widget-grid {
+    grid-template-columns: repeat(16, minmax(0, 1fr));
+  }
+  .cbos-widget-item {
+    grid-column: var(--wx, auto) / span var(--ww, 4);
+    grid-row: var(--wy, auto) / span var(--wh, 2);
+  }
 }

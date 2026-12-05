@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Boxes, Landmark, ShieldCheck } from "lucide-react";
+import { Boxes, Landmark, ShieldCheck, ShoppingBag } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AppKey, PlatformApp } from "@/types/domain";
 
@@ -10,6 +10,7 @@ const APP_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   Boxes,
   Landmark,
   ShieldCheck,
+  ShoppingBag,
 };
 
 const APP_STYLES: Record<
@@ -17,22 +18,28 @@ const APP_STYLES: Record<
   { bg: string; text: string; ring: string; dot: string }
 > = {
   warehouse: {
-    bg: "bg-blue-600 text-white",
-    text: "text-blue-600 dark:text-blue-400",
-    ring: "ring-blue-500/30 border-blue-500/40 bg-blue-500/5",
-    dot: "bg-blue-500",
+    bg: "bg-bento-yellow text-zinc-900 dark:text-amber-100 border border-amber-300/60 dark:border-amber-500/30",
+    text: "text-zinc-900 dark:text-amber-300",
+    ring: "ring-amber-400/40 border-amber-400/50 bg-bento-yellow/40",
+    dot: "bg-amber-500",
   },
   finance: {
-    bg: "bg-emerald-600 text-white",
-    text: "text-emerald-600 dark:text-emerald-400",
-    ring: "ring-emerald-500/30 border-emerald-500/40 bg-emerald-500/5",
+    bg: "bg-bento-mint text-emerald-900 dark:text-emerald-100 border border-emerald-300/60 dark:border-emerald-500/30",
+    text: "text-emerald-700 dark:text-emerald-300",
+    ring: "ring-emerald-400/40 border-emerald-400/50 bg-bento-mint/40",
     dot: "bg-emerald-500",
   },
   control: {
-    bg: "bg-violet-600 text-white",
-    text: "text-violet-600 dark:text-violet-400",
-    ring: "ring-violet-500/30 border-violet-500/40 bg-violet-500/5",
+    bg: "bg-bento-violet text-violet-900 dark:text-violet-100 border border-violet-300/60 dark:border-violet-500/30",
+    text: "text-violet-700 dark:text-violet-300",
+    ring: "ring-violet-400/40 border-violet-400/50 bg-bento-violet/40",
     dot: "bg-violet-500",
+  },
+  sales: {
+    bg: "bg-bento-coral text-rose-900 dark:text-rose-100 border border-rose-300/60 dark:border-rose-500/30",
+    text: "text-rose-700 dark:text-rose-300",
+    ring: "ring-rose-400/40 border-rose-400/50 bg-bento-coral/40",
+    dot: "bg-rose-500",
   },
 };
 

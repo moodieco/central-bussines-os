@@ -228,9 +228,9 @@ export function ControlRolesManager({
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2 h-fit">
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 px-2 pb-1">
-              Daftar Role ({roles.length})
+              Daftar Role ({roles.length}) · Tertinggi → Terendah
             </p>
-            {roles.map((r) => (
+            {roles.map((r, idx) => (
               <button
                 key={r.id}
                 onClick={() => selectRole(r)}
@@ -242,6 +242,9 @@ export function ControlRolesManager({
               >
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium flex items-center gap-2">
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                      #{idx + 1}
+                    </span>
                     <KeyRound className="h-3.5 w-3.5" />
                     {r.name}
                   </span>

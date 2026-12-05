@@ -23,7 +23,9 @@ export const getUserProfileState = cache(async (): Promise<UserProfileState> => 
 
   const { data: profile, error } = await supabase
     .from("profiles")
-    .select("*")
+    .select(
+      "id, full_name, role, is_active, organization_id, branch_id, department_id, position_title, phone, employee_code, created_at, updated_at"
+    )
     .eq("id", user.id)
     .maybeSingle();
 

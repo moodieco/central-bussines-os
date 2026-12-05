@@ -2,11 +2,16 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { requireUserProfile } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/rbac";
+import { getUserPlatformContext } from "@/lib/core/context";
 import { ProductsManager } from "@/components/products/ProductsManager";
 
 export default async function ProductsPage() {
   const profile = await requireUserProfile();
-  if (!hasPermission(profile.role, "product:write")) {
+  const ctx = await getUserPlatformContext();
+  const canWrite = ctx
+    ? ctx.permissions.includes("product:write")
+    : hasPermission(profile.role, "product:write");
+  if (!canWrite) {
     redirect("/");
   }
 
@@ -31,6 +36,7 @@ export default async function ProductsPage() {
       )
     `
     )
+    .eq("is_active", true)
     .order("created_at", { ascending: false });
 
   return <ProductsManager initialProducts={products ?? []} />;

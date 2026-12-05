@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Archive,
   ArrowDownLeft,
   ArrowLeftRight,
   BarChart3,
@@ -14,6 +15,7 @@ import {
   ChevronRight,
   ClipboardList,
   FileSpreadsheet,
+  GitCompareArrows,
   History,
   KeyRound,
   Landmark,
@@ -32,18 +34,20 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  ShoppingBag,
   SlidersHorizontal,
   Tags,
   Users,
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { getNavItemsForRole, ROLE_LABELS } from "@/lib/auth/rbac";
+import { getNavItemsForRole, NAV_ITEMS, ROLE_LABELS } from "@/lib/auth/rbac";
 import {
   CONTROL_NAV_ITEMS,
   DEFAULT_PLATFORM_APPS,
   detectActiveApp,
   FINANCE_NAV_ITEMS,
+  SALES_NAV_ITEMS,
   type AppNavItem,
 } from "@/lib/core/apps";
 import { cn } from "@/lib/utils";
@@ -55,8 +59,11 @@ import type {
 } from "@/types/domain";
 import { ThemeToggle } from "./ThemeToggle";
 import { AppLauncher } from "./AppLauncher";
+import { ProfileMenu } from "./ProfileMenu";
+import { usePreferences } from "@/components/providers/PreferencesProvider";
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
+  Archive,
   LayoutDashboard,
   Boxes,
   ArrowDownLeft,
@@ -101,8 +108,10 @@ const APP_BRANDING: Record<
     shortTitle: "Warehouse",
     subtitle: "Central Business OS",
     icon: Boxes,
-    badgeClass: "bg-blue-600 text-white",
-    pillClass: "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20",
+    badgeClass:
+      "bg-bento-yellow text-zinc-900 dark:text-amber-100 border border-amber-300/60 dark:border-amber-500/30",
+    pillClass:
+      "bg-bento-yellow/80 text-zinc-900 dark:text-amber-200 border-amber-300/60 dark:border-amber-500/30",
     homeHref: "/",
   },
   finance: {
@@ -110,8 +119,10 @@ const APP_BRANDING: Record<
     shortTitle: "Finance",
     subtitle: "Central Business OS",
     icon: Landmark,
-    badgeClass: "bg-emerald-600 text-white",
-    pillClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
+    badgeClass:
+      "bg-bento-mint text-emerald-900 dark:text-emerald-100 border border-emerald-300/60 dark:border-emerald-500/30",
+    pillClass:
+      "bg-bento-mint/80 text-emerald-900 dark:text-emerald-200 border-emerald-300/60 dark:border-emerald-500/30",
     homeHref: "/finance",
   },
   control: {
@@ -119,9 +130,22 @@ const APP_BRANDING: Record<
     shortTitle: "Control",
     subtitle: "CORE Administration",
     icon: ShieldCheck,
-    badgeClass: "bg-violet-600 text-white",
-    pillClass: "bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20",
+    badgeClass:
+      "bg-bento-violet text-violet-900 dark:text-violet-100 border border-violet-300/60 dark:border-violet-500/30",
+    pillClass:
+      "bg-bento-violet/80 text-violet-900 dark:text-violet-200 border-violet-300/60 dark:border-violet-500/30",
     homeHref: "/control",
+  },
+  sales: {
+    title: "Sales OS",
+    shortTitle: "Sales",
+    subtitle: "Central Business OS",
+    icon: ShoppingBag,
+    badgeClass:
+      "bg-bento-coral text-rose-900 dark:text-rose-100 border border-rose-300/60 dark:border-rose-500/30",
+    pillClass:
+      "bg-bento-coral/80 text-rose-900 dark:text-rose-200 border-rose-300/60 dark:border-rose-500/30",
+    homeHref: "/sales",
   },
 };
 
@@ -136,6 +160,7 @@ export function AppShell({
   platformContext,
   children,
 }: AppShellProps) {
+  const { t } = usePreferences();
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -173,11 +198,20 @@ export function AppShell({
   } else if (activeApp === "control") {
     navItems = filterAppNav(CONTROL_NAV_ITEMS);
     groups = ["Core", "Access & Identity", "Platform", "Governance"];
+  } else if (activeApp === "sales") {
+    navItems = filterAppNav(SALES_NAV_ITEMS);
+    groups = ["Overview", "Operations", "Reporting"];
   } else {
-    navItems = getNavItemsForRole(profile.role).map((item) => ({
-      ...item,
-      exact: item.href === "/",
-    }));
+    navItems = filterAppNav(
+      NAV_ITEMS.map((item) => ({
+        label: item.label,
+        href: item.href,
+        icon: item.icon,
+        group: item.group,
+        requiredPermission: item.requiredPermission,
+        exact: item.href === "/",
+      }))
+    );
     groups = ["General", "Products", "Operations", "Management"];
   }
 
@@ -217,6 +251,11 @@ export function AppShell({
     if (allowedKeys.has("finance")) {
       for (const item of filterAppNav(FINANCE_NAV_ITEMS)) {
         list.push({ app: "finance", appLabel: "Finance", label: item.label, href: item.href, icon: item.icon });
+      }
+    }
+    if (allowedKeys.has("sales")) {
+      for (const item of filterAppNav(SALES_NAV_ITEMS)) {
+        list.push({ app: "sales", appLabel: "Sales", label: item.label, href: item.href, icon: item.icon });
       }
     }
     if (allowedKeys.has("control")) {
@@ -327,8 +366,8 @@ export function AppShell({
                         title={isMini ? item.label : undefined}
                         onClick={() => setMobileOpen(false)}
                         className={cn(
-                          "flex items-center gap-2.5 rounded-lg text-[13px] font-medium transition-colors",
-                          isMini ? "justify-center px-2 py-2" : "px-2.5 py-2",
+                          "flex items-center gap-2.5 rounded-xl text-[13px] font-medium transition-all duration-150",
+                          isMini ? "justify-center px-2 py-2.5" : "px-3 py-2",
                           active
                             ? "bg-sidebar-primary text-sidebar-primary-foreground shadow-sm"
                             : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
@@ -344,42 +383,6 @@ export function AppShell({
             );
           })}
         </nav>
-
-        {/* User Profile Footer */}
-        <div className="p-3 border-t border-sidebar-border shrink-0">
-          {!isMini ? (
-            <>
-              <div className="flex items-center gap-2.5 mb-2.5 px-1">
-                <div className="h-8 w-8 rounded-full bg-primary/15 text-primary flex items-center justify-center text-xs font-semibold shrink-0">
-                  {initials || "U"}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-sidebar-foreground truncate">
-                    {profile.full_name}
-                  </p>
-                  <p className="text-[11px] text-muted-foreground truncate">
-                    {ROLE_LABELS[profile.role]}
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={handleLogout}
-                className="w-full flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg border border-border/80 bg-card text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                Keluar
-              </button>
-            </>
-          ) : (
-            <button
-              onClick={handleLogout}
-              title="Keluar"
-              className="w-full flex items-center justify-center p-2 rounded-lg border border-border/80 bg-card text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
-          )}
-        </div>
       </div>
     );
   };
@@ -468,7 +471,7 @@ export function AppShell({
             >
               <span className="flex items-center gap-2">
                 <Search className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Cari halaman...</span>
+                <span className="hidden sm:inline">{t("common.searchPlaceholder")}</span>
               </span>
               <kbd className="hidden sm:inline-flex items-center gap-0.5 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                 ⌘K
@@ -477,6 +480,11 @@ export function AppShell({
 
             <ThemeToggle compact />
             <AppLauncher apps={accessibleApps} activeApp={activeApp} />
+            <ProfileMenu
+              profile={profile}
+              email={platformContext?.email ?? null}
+              onLogout={handleLogout}
+            />
           </div>
         </header>
 
@@ -500,7 +508,7 @@ export function AppShell({
                 autoFocus
                 value={cmdQuery}
                 onChange={(e) => setCmdQuery(e.target.value)}
-                placeholder="Ketik nama halaman atau aplikasi (Warehouse, Finance, Control)..."
+                placeholder={t("common.commandPlaceholder")}
                 className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground outline-none"
               />
               <button

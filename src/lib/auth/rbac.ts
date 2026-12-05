@@ -16,11 +16,46 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "finance:approve",
     "hpp:manage",
     "accounting:post",
+    "sales.view",
+    "sales.transaction.create",
+    "sales.transaction.edit",
+    "sales.transaction.cancel",
+    "sales.discount.manage",
+    "sales.reports.view",
+    "sales.reconciliation.view",
     "users:manage",
     "roles:manage",
     "org:manage",
     "apps:manage",
     "settings:manage",
+    "audit:read",
+  ],
+  super_admin: [
+    "inventory:read",
+    "product:write",
+    "stock_in:create",
+    "outbound:scan",
+    "qr:print",
+    "transactions:read",
+    "finishing:manage",
+    "requests:create",
+    "reports:read",
+    "finance:read",
+    "finance:write",
+    "finance:approve",
+    "hpp:manage",
+    "accounting:post",
+    "sales.view",
+    "sales.transaction.create",
+    "sales.transaction.edit",
+    "sales.transaction.cancel",
+    "sales.discount.manage",
+    "sales.reports.view",
+    "sales.reconciliation.view",
+    "users:manage",
+    "roles:manage",
+    "org:manage",
+    "apps:manage",
     "audit:read",
   ],
   admin: [
@@ -34,6 +69,34 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "reports:read",
     "users:manage",
     "audit:read",
+  ],
+  manager: [
+    "inventory:read",
+    "product:write",
+    "stock_in:create",
+    "outbound:scan",
+    "transactions:read",
+    "reports:read",
+    "sales.view",
+    "sales.transaction.create",
+    "sales.transaction.edit",
+    "sales.discount.manage",
+    "sales.reports.view",
+    "sales.reconciliation.view",
+  ],
+  supervisor: [
+    "inventory:read",
+    "stock_in:create",
+    "outbound:scan",
+    "transactions:read",
+    "finishing:manage",
+    "sales.view",
+    "sales.transaction.create",
+  ],
+  staff: [
+    "inventory:read",
+    "outbound:scan",
+    "qr:print",
   ],
   warehouse: [
     "inventory:read",
@@ -51,6 +114,11 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "requests:create",
     "reports:read",
   ],
+  host_live: [
+    "inventory:read",
+    "sales.view",
+    "sales.transaction.create",
+  ],
 };
 
 export function hasPermission(role: UserRole, permission: Permission): boolean {
@@ -64,6 +132,9 @@ export function getRolePermissions(role: UserRole): Permission[] {
 export function getDefaultRouteForRole(role: UserRole): string {
   if (role === "warehouse") {
     return "/stock-out";
+  }
+  if (role === "host_live") {
+    return "/sales";
   }
   return "/";
 }
@@ -148,20 +219,6 @@ export const NAV_ITEMS: NavItem[] = [
     group: "Management",
     requiredPermission: "reports:read",
   },
-  {
-    label: "Users & Roles",
-    href: "/system/users",
-    icon: "Users",
-    group: "Management",
-    requiredPermission: "users:manage",
-  },
-  {
-    label: "Activity Logs",
-    href: "/system/logs",
-    icon: "ShieldAlert",
-    group: "Management",
-    requiredPermission: "users:manage",
-  },
 ];
 
 export function getNavItemsForRole(role: UserRole): NavItem[] {
@@ -172,8 +229,13 @@ export function getNavItemsForRole(role: UserRole): NavItem[] {
 
 export const ROLE_LABELS: Record<UserRole, string> = {
   owner: "Owner",
+  super_admin: "Super Admin",
   admin: "Admin",
+  manager: "Manager",
+  supervisor: "Supervisor",
+  staff: "Staff",
   warehouse: "Warehouse",
   finishing: "Finishing",
   marketer: "Marketer",
+  host_live: "Host Live",
 };

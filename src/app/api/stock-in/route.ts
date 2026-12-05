@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentUserProfile } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/rbac";
+import { getUserPlatformContext } from "@/lib/core/context";
 import { recordBatchReceipt } from "@/lib/finance/costing";
 
 const stockInSchema = z.object({
@@ -25,11 +27,11 @@ function generateReferenceNo(): string {
 }
 
 export async function GET() {
-  const profile = await getCurrentUserProfile();
-  if (!profile || !profile.is_active) {
+  const ctx = await getUserPlatformContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!hasPermission(profile.role, "stock_in:create")) {
+  if (!ctx.permissions.includes("stock_in:create")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -66,7 +68,11 @@ export async function POST(request: Request) {
   if (!profile || !profile.is_active) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!hasPermission(profile.role, "stock_in:create")) {
+  const ctx = await getUserPlatformContext();
+  const canCreate = ctx
+    ? ctx.permissions.includes("stock_in:create")
+    : hasPermission(profile.role, "stock_in:create");
+  if (!canCreate) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -77,6 +83,57 @@ export async function POST(request: Request) {
       { error: "Data Stock In tidak valid", details: parsed.error.flatten() },
       { status: 400 }
     );
+  }
+
+  const admin = createAdminClient();
+  const variantIds = Array.from(new Set(parsed.data.items.map((i) => i.variant_id)));
+
+  // 1. Ensure no archived product/variant is used for Stock-In
+  const { data: variantRows } = await admin
+    .from("product_variants")
+    .select("id, sku, is_active, products ( is_active )")
+    .in("id", variantIds);
+
+  const inactiveSkus = (variantRows ?? [])
+    .filter((v) => {
+      const prod = Array.isArray(v.products) ? v.products[0] : v.products;
+      return !v.is_active || prod?.is_active === false;
+    })
+    .map((v) => v.sku);
+
+  if (inactiveSkus.length > 0) {
+    return NextResponse.json(
+      {
+        error: `Produk/SKU berikut sudah diarsipkan dan tidak dapat menerima stok masuk: ${inactiveSkus.join(", ")}`,
+      },
+      { status: 400 }
+    );
+  }
+
+  // 2. Mandatory HPP validation before Stock-In
+  const { data: hppRows, error: hppErr } = await admin
+    .from("hpp_versions")
+    .select("variant_id, unit_cost")
+    .in("variant_id", variantIds)
+    .eq("approval_status", "approved")
+    .gt("unit_cost", 0);
+
+  if (!hppErr) {
+    const validHppIds = new Set((hppRows ?? []).map((h) => h.variant_id));
+    const missingSkus = (variantRows ?? [])
+      .filter((v) => !validHppIds.has(v.id))
+      .map((v) => v.sku);
+
+    if (missingSkus.length > 0 || validHppIds.size < variantIds.length) {
+      return NextResponse.json(
+        {
+          error:
+            "Stock cannot be added because this product does not have an HPP. Please enter the HPP in Finance first.",
+          missing_hpp_skus: missingSkus,
+        },
+        { status: 400 }
+      );
+    }
   }
 
   const referenceNo = generateReferenceNo();

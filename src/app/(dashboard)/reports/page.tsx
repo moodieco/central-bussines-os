@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { requireUserProfile } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/rbac";
+import { formatDate } from "@/lib/core/format";
 
 export default async function ReportsPage() {
   const profile = await requireUserProfile();
@@ -71,14 +72,8 @@ export default async function ReportsPage() {
         <h1 className="text-2xl font-semibold text-slate-900">
           Warehouse Daily Report
         </h1>
-        <p className="text-sm text-slate-500">
-          Ringkasan operasional gudang hari ini (
-          {new Date().toLocaleDateString("id-ID", {
-            day: "numeric",
-            month: "long",
-            year: "numeric",
-          })}
-          )
+        <p className="text-sm text-muted-foreground">
+          Ringkasan operasional gudang hari ini ({formatDate(new Date())})
         </p>
       </div>
 

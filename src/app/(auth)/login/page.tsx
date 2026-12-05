@@ -27,7 +27,7 @@ export default function LoginPage() {
         return;
       }
 
-      window.location.assign("/");
+      window.location.assign("/apps");
     } catch {
       setError("Terjadi kesalahan koneksi. Periksa konfigurasi Supabase.");
     } finally {

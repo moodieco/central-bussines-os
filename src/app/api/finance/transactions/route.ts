@@ -86,25 +86,48 @@ async function applyTransactionBalance(
   }
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const ctx = await getUserPlatformContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!ctx.permissions.includes("finance:read")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
+  const { searchParams } = new URL(request.url);
+  const page = Math.max(1, Number(searchParams.get("page")) || 1);
+  const pageSize = Math.min(100, Math.max(10, Number(searchParams.get("pageSize")) || 50));
+  const type = searchParams.get("type");
+  const search = (searchParams.get("search") ?? "").trim();
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+
   const admin = createAdminClient();
-  const { data, error } = await admin
+  let query = admin
     .from("finance_transactions")
     .select(
-      "*, account:finance_accounts!finance_transactions_account_id_fkey(name, code), dest:finance_accounts!finance_transactions_destination_account_id_fkey(name, code)"
+      "id, transaction_code, type, account_id, destination_account_id, category, amount, transaction_date, counterparty_name, description, attachment_name, attachment_url, approval_status, created_at, account:finance_accounts!finance_transactions_account_id_fkey(name, code), dest:finance_accounts!finance_transactions_destination_account_id_fkey(name, code)",
+      { count: "exact" }
     )
     .order("transaction_date", { ascending: false })
     .order("created_at", { ascending: false })
-    .limit(200);
+    .range(from, to);
+
+  if (type && type !== "ALL") query = query.eq("type", type);
+  if (search) {
+    query = query.or(
+      `transaction_code.ilike.%${search}%,category.ilike.%${search}%,counterparty_name.ilike.%${search}%`
+    );
+  }
+
+  const { data, error, count } = await query;
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ transactions: data ?? [] });
+  return NextResponse.json({
+    transactions: data ?? [],
+    total: count ?? (data?.length ?? 0),
+    page,
+    pageSize,
+  });
 }
 
 export async function POST(request: Request) {

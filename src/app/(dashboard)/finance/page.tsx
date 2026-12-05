@@ -1,37 +1,40 @@
 import Link from "next/link";
-import {
-  ArrowDownLeft,
-  ArrowUpRight,
-  Boxes,
-  Landmark,
-  Receipt,
-  TrendingUp,
-  Wallet,
-} from "lucide-react";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAppAccess } from "@/lib/core/context";
 import { formatIDR } from "@/lib/core/format";
 import { PageHeader } from "@/components/kit/page-header";
-import { StatCard } from "@/components/kit/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
+import {
+  FinanceWidgetBoard,
+  type FinanceWidgetBoardData,
+} from "@/components/widgets/FinanceWidgetBoard";
+import type { WidgetInstance } from "@/lib/widgets/types";
 
 export default async function FinanceDashboardPage() {
-  await requireAppAccess("finance", "finance:read");
+  const ctx = await requireAppAccess("finance", "finance:read");
   const admin = createAdminClient();
 
-  const [accountsRes, txRes, arRes, apRes, batchesRes] = await Promise.all([
-    admin.from("finance_accounts").select("id, name, account_type, current_balance"),
-    admin
-      .from("finance_transactions")
-      .select("id, type, amount, transaction_date, approval_status")
-      .eq("approval_status", "approved")
-      .order("transaction_date", { ascending: false })
-      .limit(200),
-    admin.from("accounts_receivable").select("total_amount, paid_amount"),
-    admin.from("accounts_payable").select("total_amount, paid_amount"),
-    admin.from("inventory_batches").select("remaining_qty, unit_cost"),
-  ]);
+  const [accountsRes, txRes, arRes, apRes, batchesRes, payrollRes, layoutRes] =
+    await Promise.all([
+      admin.from("finance_accounts").select("id, name, account_type, current_balance"),
+      admin
+        .from("finance_transactions")
+        .select("id, type, category, description, amount, transaction_date, approval_status")
+        .eq("approval_status", "approved")
+        .order("transaction_date", { ascending: false })
+        .limit(500),
+      admin.from("accounts_receivable").select("total_amount, paid_amount, status, due_date"),
+      admin.from("accounts_payable").select("total_amount, paid_amount, status, due_date"),
+      admin.from("inventory_batches").select("remaining_qty, unit_cost").gt("remaining_qty", 0),
+      admin.from("payroll_items").select("net_amount, status"),
+      admin
+        .from("dashboard_widget_layouts")
+        .select("layout")
+        .eq("profile_id", ctx.profile.id)
+        .eq("app_key", "finance")
+        .maybeSingle(),
+    ]);
 
   const migrationReady = !accountsRes.error;
   const accounts = accountsRes.data ?? [];
@@ -41,6 +44,13 @@ export default async function FinanceDashboardPage() {
     (s, a) => s + Number(a.current_balance ?? 0),
     0
   );
+  const bankBalance = accounts
+    .filter((a) => a.account_type === "bank")
+    .reduce((s, a) => s + Number(a.current_balance ?? 0), 0);
+  const cashOnlyBalance = accounts
+    .filter((a) => a.account_type !== "bank")
+    .reduce((s, a) => s + Number(a.current_balance ?? 0), 0);
+
   const revenue = txs
     .filter((t) => t.type === "income" || t.type === "customer_receipt")
     .reduce((s, t) => s + Number(t.amount), 0);
@@ -63,14 +73,33 @@ export default async function FinanceDashboardPage() {
     0
   );
 
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const overdueCount =
+    (arRes.data ?? []).filter(
+      (r) => r.status !== "paid" && r.due_date && r.due_date < todayStr
+    ).length +
+    (apRes.data ?? []).filter(
+      (p) => p.status !== "paid" && p.due_date && p.due_date < todayStr
+    ).length;
+
   const inventoryValue = batchesRes.error
     ? 0
     : (batchesRes.data ?? []).reduce(
         (s, b) => s + Number(b.remaining_qty) * Number(b.unit_cost),
         0
       );
+  const inventoryUnits = (batchesRes.data ?? []).reduce(
+    (s, b) => s + Number(b.remaining_qty || 0),
+    0
+  );
 
-  // Build simple monthly cashflow buckets (last 6 months)
+  const payrollUnpaid = (payrollRes.error ? [] : payrollRes.data ?? [])
+    .filter((p) => p.status === "UNPAID")
+    .reduce((s, p) => s + Number(p.net_amount || 0), 0);
+  const payrollPaid = (payrollRes.error ? [] : payrollRes.data ?? [])
+    .filter((p) => p.status === "PAID")
+    .reduce((s, p) => s + Number(p.net_amount || 0), 0);
+
   const monthBuckets = new Map<string, { inAmt: number; outAmt: number }>();
   for (const t of txs) {
     const m = String(t.transaction_date).slice(0, 7);
@@ -84,29 +113,64 @@ export default async function FinanceDashboardPage() {
   }
   const trendEntries = Array.from(monthBuckets.entries())
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .slice(-6);
-  const maxTrend = Math.max(
-    1,
-    ...trendEntries.flatMap(([, v]) => [v.inAmt, v.outAmt])
-  );
+    .slice(-6)
+    .map(([month, v]) => ({ month, inAmt: v.inAmt, outAmt: v.outAmt }));
 
-  const kpis = [
-    { label: "Cash Position", value: formatIDR(cashPosition), icon: Wallet, href: "/finance/cash-bank" },
-    { label: "Revenue (Approved)", value: formatIDR(revenue), icon: ArrowDownLeft, href: "/finance/transactions" },
-    { label: "Expenses (Approved)", value: formatIDR(expenses), icon: ArrowUpRight, href: "/finance/transactions" },
-    { label: "Net Profit", value: formatIDR(netProfit), icon: TrendingUp, href: "/finance/reports" },
-    { label: "Accounts Receivable", value: formatIDR(receivables), icon: Receipt, href: "/finance/receivables" },
-    { label: "Accounts Payable", value: formatIDR(payables), icon: Landmark, href: "/finance/payables" },
-    { label: "Inventory Asset Value", value: formatIDR(inventoryValue), icon: Boxes, href: "/finance/valuation" },
-  ];
+  const expenseMap = new Map<string, number>();
+  for (const t of txs) {
+    if (t.type === "expense" || t.type === "refund" || t.type === "supplier_payment") {
+      const cat = (t as { category?: string | null }).category?.trim() || t.type;
+      expenseMap.set(cat, (expenseMap.get(cat) ?? 0) + Number(t.amount || 0));
+    }
+  }
+  const expenseBreakdown = Array.from(expenseMap.entries())
+    .map(([category, amount]) => ({ category, amount }))
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, 6);
+
+  const recentTransactions = txs.slice(0, 8).map((t) => ({
+    id: t.id,
+    type: t.type,
+    description: (t as { description?: string | null }).description || t.type,
+    amount: Number(t.amount || 0),
+    date: String(t.transaction_date),
+  }));
+
+  const widgetData: FinanceWidgetBoardData = {
+    cashPosition,
+    bankBalance,
+    cashOnlyBalance,
+    revenue,
+    expenses,
+    netProfit,
+    receivables,
+    payables,
+    overdueCount,
+    inventoryValue,
+    inventoryUnits,
+    activeBatches: batchesRes.error ? 0 : (batchesRes.data?.length ?? 0),
+    payrollPaid,
+    payrollUnpaid,
+    trendEntries,
+    expenseBreakdown,
+    recentTransactions,
+  };
+
+  const initialLayout =
+    !layoutRes.error && Array.isArray(layoutRes.data?.layout)
+      ? (layoutRes.data.layout as WidgetInstance[])
+      : null;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Financial Dashboard"
-        description="Ringkasan posisi kas, arus kas, piutang, hutang, dan nilai aset persediaan"
+        description="Ringkasan posisi kas, profitabilitas, piutang, hutang, dan valuasi aset persediaan"
         meta={
-          <Badge variant="outline" className="font-mono text-[11px] text-primary border-primary/30 bg-primary/5">
+          <Badge
+            variant="outline"
+            className="font-mono text-[11px] text-primary border-primary/30 bg-primary/5"
+          >
             Finance OS
           </Badge>
         }
@@ -138,95 +202,39 @@ export default async function FinanceDashboardPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {kpis.map((k) => {
-          const Icon = k.icon;
-          return (
-            <Link key={k.label} href={k.href} className="block group">
-              <StatCard
-                label={k.label}
-                value={k.value}
-                icon={<Icon className="h-4 w-4" />}
-                className="transition-colors group-hover:border-primary/40"
-              />
-            </Link>
-          );
-        })}
-      </div>
+      <FinanceWidgetBoard data={widgetData} initialLayout={initialLayout} />
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Cash Flow Trend */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
-          <h2 className="text-sm font-semibold text-slate-900">
-            Arus Kas Bulanan (Inflow vs Outflow)
+      <div className="bg-card rounded-[20px] border border-border/50 shadow-surface p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-foreground">
+            Saldo Akun Kas &amp; Bank
           </h2>
-          {trendEntries.length === 0 ? (
-            <p className="text-xs text-slate-400 py-8 text-center">
-              Belum ada transaksi approved untuk grafik arus kas.
-            </p>
-          ) : (
-            <div className="space-y-3">
-              {trendEntries.map(([month, v]) => (
-                <div key={month} className="space-y-1">
-                  <div className="flex justify-between text-xs">
-                    <span className="font-medium text-slate-700">{month}</span>
-                    <span className="text-slate-500">
-                      In {formatIDR(v.inAmt)} · Out {formatIDR(v.outAmt)}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-emerald-500 rounded-full"
-                        style={{ width: `${Math.round((v.inAmt / maxTrend) * 100)}%` }}
-                      />
-                    </div>
-                    <div className="h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-rose-500 rounded-full"
-                        style={{ width: `${Math.round((v.outAmt / maxTrend) * 100)}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          <Link
+            href="/finance/cash-bank"
+            className="text-xs font-medium text-emerald-600 hover:underline"
+          >
+            Kelola
+          </Link>
         </div>
-
-        {/* Cash & Bank Accounts Summary */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">
-              Saldo Akun Kas & Bank
-            </h2>
-            <Link
-              href="/finance/cash-bank"
-              className="text-xs font-medium text-emerald-600 hover:underline"
-            >
-              Kelola
-            </Link>
+        {accounts.length === 0 ? (
+          <p className="text-xs text-muted-foreground py-8 text-center">
+            Belum ada akun kas/bank.
+          </p>
+        ) : (
+          <div className="divide-y divide-border/70">
+            {accounts.map((a) => (
+              <div key={a.id} className="py-2.5 flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium text-foreground">{a.name}</p>
+                  <p className="text-xs text-muted-foreground uppercase">{a.account_type}</p>
+                </div>
+                <span className="text-sm font-mono font-semibold text-foreground tabular-nums">
+                  {formatIDR(a.current_balance)}
+                </span>
+              </div>
+            ))}
           </div>
-          {accounts.length === 0 ? (
-            <p className="text-xs text-slate-400 py-8 text-center">
-              Belum ada akun kas/bank.
-            </p>
-          ) : (
-            <div className="divide-y divide-slate-100">
-              {accounts.map((a) => (
-                <div key={a.id} className="py-2.5 flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-slate-900">{a.name}</p>
-                    <p className="text-xs text-slate-400 uppercase">{a.account_type}</p>
-                  </div>
-                  <span className="text-sm font-mono font-semibold text-slate-900">
-                    {formatIDR(a.current_balance)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        )}
       </div>
     </div>
   );

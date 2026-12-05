@@ -2,12 +2,16 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentUserProfile } from "@/lib/auth/session";
+import { getUserPlatformContext } from "@/lib/core/context";
 import { hasPermission } from "@/lib/auth/rbac";
 import { consumeInventoryBatches } from "@/lib/finance/costing";
 
 const manualStockOutSchema = z.object({
   destination: z.string().trim().max(150).optional().nullable(),
   notes: z.string().trim().max(500).optional().nullable(),
+  movement_category: z
+    .enum(["INTERNAL", "DAMAGED", "TRANSFER", "SAMPLE", "SALES"])
+    .default("INTERNAL"),
   items: z
     .array(
       z.object({
@@ -29,7 +33,11 @@ export async function POST(request: Request) {
   if (!profile || !profile.is_active) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!hasPermission(profile.role, "outbound:scan")) {
+  const ctx = await getUserPlatformContext();
+  const canScan = ctx
+    ? ctx.permissions.includes("outbound:scan")
+    : hasPermission(profile.role, "outbound:scan");
+  if (!canScan) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -132,8 +140,21 @@ export async function POST(request: Request) {
 
   for (const [variantId, qty] of qtyByVariant.entries()) {
     const info = variantMap.get(variantId)!;
-    const stockBefore = info.available_qty;
-    const stockAfter = stockBefore - qty;
+
+    const { data: adjRes, error: balErr } = await admin.rpc("adjust_inventory_atomic", {
+      p_variant_id: variantId,
+      p_delta: -qty,
+    });
+
+    if (balErr) {
+      return NextResponse.json(
+        { error: `Gagal memperbarui stok ${info.sku}: ${balErr.message}` },
+        { status: 409 }
+      );
+    }
+
+    const stockBefore = Number(adjRes?.stock_before ?? info.available_qty);
+    const stockAfter = Number(adjRes?.stock_after ?? stockBefore - qty);
 
     await consumeInventoryBatches({
       variantId,
@@ -143,23 +164,12 @@ export async function POST(request: Request) {
       userId: profile.id,
     });
 
-    const { error: balErr } = await admin
-      .from("inventory_balances")
-      .update({ available_qty: stockAfter, updated_at: nowIso })
-      .eq("variant_id", variantId);
-
-    if (balErr) {
-      return NextResponse.json(
-        { error: `Gagal memperbarui stok ${info.sku}: ${balErr.message}` },
-        { status: 500 }
-      );
-    }
-
     const movCode = generateCode("MOV");
     const { error: movErr } = await admin.from("stock_movements").insert({
       movement_code: movCode,
       variant_id: variantId,
       type: "OUT",
+      movement_category: parsed.data.movement_category,
       quantity_delta: -qty,
       stock_before: stockBefore,
       stock_after: stockAfter,

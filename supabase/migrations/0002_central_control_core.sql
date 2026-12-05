@@ -1,3 +1,4 @@
+-- >>> 0009_core_platform.sql
 -- 0009_core_platform.sql
 -- Central Business OS — Shared Core Foundation
 -- Non-destructive migration: extends profiles & audit_logs, adds organization,
@@ -314,3 +315,169 @@ CREATE POLICY "core_settings_write_owner" ON public.platform_settings FOR ALL US
 GRANT ALL ON ALL TABLES IN SCHEMA public TO postgres, anon, authenticated, service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO postgres, anon, authenticated, service_role;
 GRANT ALL ON ALL ROUTINES IN SCHEMA public TO postgres, anon, authenticated, service_role;
+
+-- >>> 0015_host_live_and_sales_permissions.sql
+-- Non-destructive migration: Add Host Live role, Sales app & granular Sales permissions
+
+ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'host_live';
+
+-- 1. Register Sales application in Platform Registry
+INSERT INTO public.platform_apps (key, name, description, base_path, icon, color, is_enabled, sort_order)
+VALUES (
+  'sales',
+  'Sales',
+  'Penjualan, transaksi order, retur, rekonsiliasi outbound gudang, dan analitik',
+  '/sales',
+  'ShoppingBag',
+  'amber',
+  true,
+  4
+)
+ON CONFLICT (key) DO UPDATE SET
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  base_path = EXCLUDED.base_path,
+  icon = EXCLUDED.icon,
+  is_enabled = true;
+
+-- 2. Create Host Live role in Central Control
+INSERT INTO public.roles (code, name, description, is_system, is_active)
+VALUES (
+  'host_live',
+  'Host Live',
+  'Host live streaming dengan akses ke Sales dan cek ketersediaan stok',
+  false,
+  true
+)
+ON CONFLICT (code) DO NOTHING;
+
+-- 3. Assign default granular permissions for Host Live (Sales + Inventory Read only, NO Finance/Control)
+INSERT INTO public.role_permissions (role_id, app_key, permission, can_approve)
+SELECT r.id, v.app_key, v.permission, false
+FROM public.roles r
+CROSS JOIN (
+  VALUES
+    ('sales', 'sales.view'),
+    ('sales', 'sales.transaction.create'),
+    ('warehouse', 'inventory:read')
+) AS v(app_key, permission)
+WHERE r.code = 'host_live'
+ON CONFLICT DO NOTHING;
+
+-- 4. Grant Owner & Admin full Sales permissions
+INSERT INTO public.role_permissions (role_id, app_key, permission, can_approve)
+SELECT r.id, 'sales', v.permission, (r.code = 'owner')
+FROM public.roles r
+CROSS JOIN (
+  VALUES
+    ('sales.view'),
+    ('sales.transaction.create'),
+    ('sales.transaction.edit'),
+    ('sales.transaction.cancel'),
+    ('sales.discount.manage'),
+    ('sales.reports.view'),
+    ('sales.reconciliation.view')
+) AS v(permission)
+WHERE r.code IN ('owner', 'admin')
+ON CONFLICT DO NOTHING;
+
+-- >>> 0018_roles_hierarchy_and_user_details.sql
+-- 0018_roles_hierarchy_and_user_details.sql
+-- Non-destructive migration:
+-- 1. Add hierarchy_level to roles (1 = highest authority)
+-- 2. Add standard hierarchy roles (super_admin, manager, supervisor, staff)
+--    without deleting any existing roles in use.
+-- 3. Ensure Host Live only has explicit Sales + inventory:read permissions.
+
+ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'super_admin';
+ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'manager';
+ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'supervisor';
+ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'staff';
+
+ALTER TABLE public.roles
+  ADD COLUMN IF NOT EXISTS hierarchy_level INT NOT NULL DEFAULT 50;
+
+CREATE INDEX IF NOT EXISTS idx_roles_hierarchy ON public.roles (hierarchy_level ASC, name ASC);
+
+-- Update existing system roles with hierarchy levels & clean labels
+UPDATE public.roles SET name = 'Owner', hierarchy_level = 1 WHERE code = 'owner';
+UPDATE public.roles SET hierarchy_level = 3 WHERE code = 'admin';
+UPDATE public.roles SET hierarchy_level = 4 WHERE code = 'finance_manager';
+UPDATE public.roles SET hierarchy_level = 5 WHERE code = 'accountant';
+UPDATE public.roles SET hierarchy_level = 6 WHERE code IN ('warehouse', 'finishing', 'marketer');
+UPDATE public.roles SET hierarchy_level = 7 WHERE code = 'host_live';
+
+-- Seed new hierarchy roles safely
+INSERT INTO public.roles (code, name, description, is_system, is_active, hierarchy_level)
+VALUES
+  ('super_admin', 'Super Admin', 'Administrator tingkat atas dengan akses lintas modul operasional & kontrol', true, true, 2),
+  ('manager', 'Manager', 'Manajer operasional dengan wewenang persetujuan dan pelaporan', true, true, 4),
+  ('supervisor', 'Supervisor', 'Pengawas harian operasional gudang, penjualan, dan tim', true, true, 5),
+  ('staff', 'Staff', 'Staf operasional standar dengan akses sesuai penugasan', true, true, 6)
+ON CONFLICT (code) DO UPDATE
+SET hierarchy_level = EXCLUDED.hierarchy_level,
+    name = EXCLUDED.name,
+    is_active = true;
+
+-- Assign default granular permissions for new hierarchy roles (idempotent)
+WITH r AS (SELECT id, code FROM public.roles)
+INSERT INTO public.role_permissions (role_id, app_key, permission, can_approve)
+SELECT r.id, p.app_key, p.permission, p.can_approve
+FROM r
+JOIN (VALUES
+  -- Super Admin: all operational & control permissions
+  ('super_admin', 'warehouse', 'inventory:read', true),
+  ('super_admin', 'warehouse', 'product:write', true),
+  ('super_admin', 'warehouse', 'stock_in:create', true),
+  ('super_admin', 'warehouse', 'outbound:scan', true),
+  ('super_admin', 'warehouse', 'qr:print', true),
+  ('super_admin', 'warehouse', 'transactions:read', true),
+  ('super_admin', 'warehouse', 'finishing:manage', true),
+  ('super_admin', 'warehouse', 'requests:create', true),
+  ('super_admin', 'warehouse', 'reports:read', true),
+  ('super_admin', 'finance', 'finance:read', true),
+  ('super_admin', 'finance', 'finance:write', true),
+  ('super_admin', 'finance', 'finance:approve', true),
+  ('super_admin', 'finance', 'hpp:manage', true),
+  ('super_admin', 'finance', 'accounting:post', true),
+  ('super_admin', 'sales', 'sales.view', true),
+  ('super_admin', 'sales', 'sales.transaction.create', true),
+  ('super_admin', 'sales', 'sales.transaction.edit', true),
+  ('super_admin', 'sales', 'sales.transaction.cancel', true),
+  ('super_admin', 'sales', 'sales.discount.manage', true),
+  ('super_admin', 'sales', 'sales.reports.view', true),
+  ('super_admin', 'sales', 'sales.reconciliation.view', true),
+  ('super_admin', 'control', 'users:manage', true),
+  ('super_admin', 'control', 'roles:manage', true),
+  ('super_admin', 'control', 'org:manage', true),
+  ('super_admin', 'control', 'apps:manage', true),
+  ('super_admin', 'control', 'settings:manage', false),
+  ('super_admin', 'control', 'audit:read', true),
+  -- Manager
+  ('manager', 'warehouse', 'inventory:read', true),
+  ('manager', 'warehouse', 'product:write', true),
+  ('manager', 'warehouse', 'stock_in:create', true),
+  ('manager', 'warehouse', 'outbound:scan', true),
+  ('manager', 'warehouse', 'transactions:read', true),
+  ('manager', 'warehouse', 'reports:read', true),
+  ('manager', 'sales', 'sales.view', true),
+  ('manager', 'sales', 'sales.transaction.create', true),
+  ('manager', 'sales', 'sales.transaction.edit', true),
+  ('manager', 'sales', 'sales.discount.manage', true),
+  ('manager', 'sales', 'sales.reports.view', true),
+  ('manager', 'sales', 'sales.reconciliation.view', true),
+  -- Supervisor
+  ('supervisor', 'warehouse', 'inventory:read', false),
+  ('supervisor', 'warehouse', 'stock_in:create', true),
+  ('supervisor', 'warehouse', 'outbound:scan', false),
+  ('supervisor', 'warehouse', 'transactions:read', false),
+  ('supervisor', 'warehouse', 'finishing:manage', true),
+  ('supervisor', 'sales', 'sales.view', false),
+  ('supervisor', 'sales', 'sales.transaction.create', false),
+  -- Staff
+  ('staff', 'warehouse', 'inventory:read', false),
+  ('staff', 'warehouse', 'outbound:scan', false),
+  ('staff', 'warehouse', 'qr:print', false)
+) AS p(role_code, app_key, permission, can_approve)
+ON r.code = p.role_code
+ON CONFLICT (role_id, permission) DO NOTHING;

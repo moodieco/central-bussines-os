@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUserProfile } from "@/lib/auth/session";
+import { formatDate } from "@/lib/core/format";
 
 type Granularity = "daily" | "weekly" | "monthly";
 
@@ -27,28 +28,19 @@ function getBucketKeyAndLabel(
   if (granularity === "monthly") {
     const y = date.getFullYear();
     const m = String(date.getMonth() + 1).padStart(2, "0");
-    const label = date.toLocaleDateString("id-ID", {
-      month: "short",
-      year: "numeric",
-    });
+    const label = `${m}/${String(y).slice(-2)}`;
     return { key: `${y}-${m}`, label };
   }
 
   if (granularity === "weekly") {
     const ws = getWeekStart(date);
     const key = toDateKey(ws);
-    const label = `W ${ws.toLocaleDateString("id-ID", {
-      day: "2-digit",
-      month: "short",
-    })}`;
+    const label = `W ${formatDate(ws)}`;
     return { key, label };
   }
 
   const key = toDateKey(date);
-  const label = date.toLocaleDateString("id-ID", {
-    day: "2-digit",
-    month: "short",
-  });
+  const label = formatDate(date);
   return { key, label };
 }
 
@@ -108,6 +100,11 @@ export async function GET(request: Request) {
   const movementType = searchParams.get("movementType") || "ALL";
   const categoryFilter = (searchParams.get("category") || "").trim();
   const skuFilter = (searchParams.get("sku") || "").trim().toLowerCase();
+  const skusParam = (searchParams.get("skus") || "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const selectedSkuSet = new Set(skusParam);
 
   const startDate = new Date(`${startStr}T00:00:00`);
   const endDate = new Date(`${endStr}T23:59:59.999`);
@@ -121,7 +118,7 @@ export async function GET(request: Request) {
   let movQuery = supabase
     .from("stock_movements")
     .select(
-      "id, type, quantity_delta, created_at, product_variants ( sku, products ( name, category ) )"
+      "id, type, quantity_delta, created_at, product_variants ( sku, products ( id, product_code, name, category ) )"
     )
     .gte("created_at", startDate.toISOString())
     .lte("created_at", endDate.toISOString())
@@ -137,9 +134,10 @@ export async function GET(request: Request) {
       supabase
         .from("product_variants")
         .select(
-          "sku, min_stock_threshold, is_active, products ( name, category ), inventory_balances ( available_qty )"
+          "sku, color, size, min_stock_threshold, is_active, products!inner ( id, product_code, name, category, is_active ), inventory_balances ( available_qty )"
         )
-        .eq("is_active", true),
+        .eq("is_active", true)
+        .eq("products.is_active", true),
     ]);
 
   if (movError) {
@@ -158,6 +156,24 @@ export async function GET(request: Request) {
     { sku: string; productName: string; stockIn: number; stockOut: number; total: number }
   >();
 
+  // Outbound comparison: total warehouse outbound vs individual product outbound over time
+  const outboundByBucket = new Map<
+    string,
+    { key: string; label: string; totalOutbound: number; byProduct: Record<string, number> }
+  >();
+  for (const [k, b] of buckets.entries()) {
+    outboundByBucket.set(k, {
+      key: k,
+      label: b.label,
+      totalOutbound: 0,
+      byProduct: {},
+    });
+  }
+  const outboundProductTotals = new Map<
+    string,
+    { key: string; productCode: string; productName: string; totalOutbound: number }
+  >();
+
   for (const m of movements ?? []) {
     const pv = Array.isArray(m.product_variants)
       ? m.product_variants[0]
@@ -169,10 +185,19 @@ export async function GET(request: Request) {
       : null;
 
     const sku = pv?.sku ?? "-";
+    const productKey = prod?.id ?? prod?.product_code ?? prod?.name ?? "unknown";
+    const productCode = prod?.product_code ?? "-";
     const productName = prod?.name ?? "Produk";
     const category = prod?.category ?? "";
 
     if (categoryFilter && category !== categoryFilter) continue;
+    if (
+      selectedSkuSet.size > 0 &&
+      !selectedSkuSet.has(sku.toLowerCase()) &&
+      !selectedSkuSet.has(productKey.toLowerCase())
+    ) {
+      continue;
+    }
     if (
       skuFilter &&
       !sku.toLowerCase().includes(skuFilter) &&
@@ -199,6 +224,23 @@ export async function GET(request: Request) {
       outQty = Math.abs(m.quantity_delta);
       totalOut += outQty;
       bucket.stockOut += outQty;
+
+      const ob = outboundByBucket.get(key);
+      if (ob) {
+        ob.totalOutbound += outQty;
+        ob.byProduct[productKey] = (ob.byProduct[productKey] ?? 0) + outQty;
+      }
+      const existingProd = outboundProductTotals.get(productKey);
+      if (existingProd) {
+        existingProd.totalOutbound += outQty;
+      } else {
+        outboundProductTotals.set(productKey, {
+          key: productKey,
+          productCode,
+          productName,
+          totalOutbound: outQty,
+        });
+      }
     } else if (m.type === "ADJUSTMENT") {
       totalAdj += m.quantity_delta;
       bucket.adjustmentNet += m.quantity_delta;
@@ -230,17 +272,38 @@ export async function GET(request: Request) {
   let low = 0;
   let out = 0;
 
+  const filterOptions: Array<{
+    value: string;
+    label: string;
+    sublabel: string;
+    keywords: string;
+  }> = [];
+
   for (const v of variantsData ?? []) {
     const prod = Array.isArray(v.products) ? v.products[0] : v.products;
     const bal = Array.isArray(v.inventory_balances)
       ? v.inventory_balances[0]
       : v.inventory_balances;
 
+    filterOptions.push({
+      value: v.sku,
+      label: `${v.sku} · ${prod?.name ?? "Produk"}`,
+      sublabel: `${prod?.product_code ?? ""} · ${v.color ?? ""} / ${v.size ?? ""}`.trim(),
+      keywords: `${v.sku} ${prod?.product_code ?? ""} ${prod?.name ?? ""} ${prod?.category ?? ""}`,
+    });
+
     if (prod?.category) {
       categoriesSet.add(prod.category);
     }
 
     if (categoryFilter && (prod?.category ?? "") !== categoryFilter) continue;
+    if (
+      selectedSkuSet.size > 0 &&
+      !selectedSkuSet.has(v.sku.toLowerCase()) &&
+      !selectedSkuSet.has((prod?.id ?? "").toLowerCase())
+    ) {
+      continue;
+    }
     if (
       skuFilter &&
       !v.sku.toLowerCase().includes(skuFilter) &&
@@ -281,5 +344,12 @@ export async function GET(request: Request) {
       totalActiveSkus: ready + low + out,
     },
     categories: Array.from(categoriesSet).sort(),
+    filterOptions,
+    outboundAnalytics: {
+      series: Array.from(outboundByBucket.values()),
+      products: Array.from(outboundProductTotals.values()).sort(
+        (a, b) => b.totalOutbound - a.totalOutbound
+      ),
+    },
   });
 }

@@ -1,13 +1,24 @@
 import { createClient } from "@/lib/supabase/server";
 import { requireUserProfile } from "@/lib/auth/session";
 import { InventoryTable } from "@/components/inventory/InventoryTable";
+import { PaginationBar } from "@/components/kit/pagination-bar";
 import type { InventoryItem } from "@/types/domain";
 
-export default async function InventoryPage() {
+export default async function InventoryPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string }>;
+}) {
   await requireUserProfile();
+  const { page: pageParam } = await searchParams;
+  const page = Math.max(1, Number(pageParam) || 1);
+  const pageSize = 50;
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+
   const supabase = await createClient();
 
-  const { data } = await supabase
+  const { data, count } = await supabase
     .from("product_variants")
     .select(
       `
@@ -19,10 +30,12 @@ export default async function InventoryPage() {
       is_active,
       products ( id, product_code, name, category ),
       inventory_balances ( available_qty, finishing_qty, updated_at )
-    `
+    `,
+      { count: "exact" }
     )
     .eq("is_active", true)
-    .order("sku", { ascending: true });
+    .order("sku", { ascending: true })
+    .range(from, to);
 
   const items: InventoryItem[] = (data ?? []).map((row) => {
     const prod = Array.isArray(row.products) ? row.products[0] : row.products;
@@ -49,5 +62,17 @@ export default async function InventoryPage() {
     };
   });
 
-  return <InventoryTable items={items} />;
+  return (
+    <div className="space-y-4">
+      <InventoryTable items={items} />
+      <div className="bg-card rounded-xl border border-border overflow-hidden">
+        <PaginationBar
+          page={page}
+          pageSize={pageSize}
+          total={count ?? items.length}
+          basePath="/inventory"
+        />
+      </div>
+    </div>
+  );
 }

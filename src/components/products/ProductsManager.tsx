@@ -2,8 +2,24 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Archive, CheckCircle2, Pencil, Plus, Printer, Trash2, X } from "lucide-react";
+import {
+  Archive,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Pencil,
+  Plus,
+  Printer,
+  Trash2,
+  X,
+} from "lucide-react";
 import { BulkSizePicker, type GeneratedVariantDraft } from "./BulkSizePicker";
+import { PageHeader } from "@/components/kit/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 
 interface VariantRow {
   id: string;
@@ -51,6 +67,41 @@ export function ProductsManager({
   } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
+
+  function toggleCollapse(id: string) {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function collapseAll() {
+    setCollapsedIds(new Set(products.map((p) => p.id)));
+  }
+
+  function expandAll() {
+    setCollapsedIds(new Set());
+  }
+
+  async function handleArchiveProduct(product: ProductRow) {
+    if (!confirm(`Arsipkan produk "${product.name}" (${product.product_code})? Produk tidak akan muncul di daftar aktif, namun riwayat stok & keuangannya tetap tersimpan.`)) {
+      return;
+    }
+    const res = await fetch("/api/products", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: product.id, action: "archive" }),
+    });
+    if (res.ok) {
+      setProducts((prev) => prev.filter((p) => p.id !== product.id));
+    } else {
+      const json = await res.json().catch(() => null);
+      setError(json?.error ?? "Gagal mengarsipkan produk");
+    }
+  }
 
   // Create Product Form state
   const [productCode, setProductCode] = useState("");
@@ -198,70 +249,116 @@ export function ProductsManager({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold text-slate-900">
-            Products &amp; SKU
-          </h1>
-          <p className="text-sm text-slate-500">
-            Master data produk dan varian SKU untuk identitas QR label
-          </p>
-        </div>
-        <button
-          onClick={() => {
-            setError(null);
-            setShowCreateModal(true);
-          }}
-          className="inline-flex items-center gap-2 rounded-lg bg-slate-900 text-white px-4 py-2 text-sm font-medium hover:bg-slate-800"
-        >
-          <Plus className="h-4 w-4" />
-          Tambah Produk &amp; SKU
-        </button>
-      </div>
+      <PageHeader
+        title="Products & SKU"
+        description="Master data produk dan varian SKU untuk identitas QR label"
+        actions={
+          <>
+            {products.length > 0 && (
+              <div className="flex items-center gap-1.5">
+                <Button variant="outline" size="sm" onClick={expandAll}>
+                  <ChevronsUpDown className="h-3.5 w-3.5" />
+                  Expand All
+                </Button>
+                <Button variant="outline" size="sm" onClick={collapseAll}>
+                  <ChevronsDownUp className="h-3.5 w-3.5" />
+                  Minimize All
+                </Button>
+              </div>
+            )}
+            <Link
+              href="/products/archived"
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
+              <Archive className="h-3.5 w-3.5" />
+              Archived Products
+            </Link>
+            <Button
+              size="sm"
+              onClick={() => {
+                setError(null);
+                setShowCreateModal(true);
+              }}
+            >
+              <Plus className="h-4 w-4" />
+              Tambah Produk &amp; SKU
+            </Button>
+          </>
+        }
+      />
 
       {products.length === 0 ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-10 text-center">
-          <p className="text-sm text-slate-500">
-            Belum ada produk terdaftar. Klik{" "}
+        <Card className="p-10 text-center">
+          <p className="text-sm text-muted-foreground">
+            Belum ada produk aktif. Klik{" "}
             <strong>Tambah Produk &amp; SKU</strong> untuk memulai.
           </p>
-        </div>
+        </Card>
       ) : (
-        <div className="space-y-4">
-          {products.map((product) => (
-            <div
-              key={product.id}
-              className="bg-white rounded-xl border border-slate-200 overflow-hidden"
-            >
-              <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-slate-50/60">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-200 text-slate-800">
-                      {product.product_code}
-                    </span>
-                    <h2 className="text-base font-semibold text-slate-900">
-                      {product.name}
-                    </h2>
-                    {product.category && (
-                      <span className="text-xs text-slate-500">
-                        · {product.category}
-                      </span>
-                    )}
-                  </div>
-                </div>
+        <div className="space-y-3">
+          {products.map((product) => {
+            const isCollapsed = collapsedIds.has(product.id);
+            return (
+            <Card key={product.id} className="overflow-hidden">
+              <div
+                className={`px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-muted/40 ${
+                  !isCollapsed ? "border-b border-border/70" : ""
+                }`}
+              >
                 <button
-                  onClick={() => {
-                    setError(null);
-                    setAddVariantsList([]);
-                    setAddSkuForProduct(product);
-                  }}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                  type="button"
+                  onClick={() => toggleCollapse(product.id)}
+                  className="flex items-center gap-2.5 text-left min-w-0 flex-1 group"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  Tambah Varian SKU
+                  {isCollapsed ? (
+                    <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" />
+                  )}
+                  <Badge variant="outline" className="font-mono text-[11px] shrink-0">
+                    {product.product_code}
+                  </Badge>
+                  <h2 className="text-sm font-semibold text-foreground truncate group-hover:text-primary transition-colors">
+                    {product.name}
+                  </h2>
+                  {!isCollapsed && product.category && (
+                    <span className="text-xs text-muted-foreground hidden sm:inline">
+                      · {product.category}
+                    </span>
+                  )}
+                  <Badge variant="secondary" className="text-[11px] tabular-nums ml-auto sm:ml-1">
+                    {product.product_variants.length} SKU
+                  </Badge>
                 </button>
+                {!isCollapsed && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        setError(null);
+                        setAddVariantsList([]);
+                        setAddSkuForProduct(product);
+                      }}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Tambah Varian SKU
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => handleArchiveProduct(product)}
+                      title="Arsipkan produk ini"
+                      className="text-muted-foreground hover:text-destructive"
+                    >
+                      <Archive className="h-3.5 w-3.5" />
+                      Arsipkan
+                    </Button>
+                  </div>
+                )}
               </div>
 
+              {!isCollapsed && (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-slate-50/40 text-xs text-slate-500 border-b border-slate-100">
@@ -344,8 +441,10 @@ export function ProductsManager({
                   </tbody>
                 </table>
               </div>
-            </div>
-          ))}
+              )}
+            </Card>
+            );
+          })}
         </div>
       )}
 

@@ -48,7 +48,7 @@ export default function RootLayout({
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem('warehouse-os-theme');if(t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.classList.add('dark');}}catch(e){}})();`,
+            __html: `(function(){try{var d=document.documentElement;var t=localStorage.getItem('warehouse-os-theme');var isDark=t==='dark'||((!t||t==='system')&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(isDark){d.classList.add('dark');}else{d.classList.remove('dark');}var p=localStorage.getItem('cbos-theme-palette');if(p&&['mono','pastel','ocean','sage'].indexOf(p)!==-1){d.setAttribute('data-palette',p);}else{d.setAttribute('data-palette','pastel');}var l=localStorage.getItem('cbos-language');if(l==='en'||l==='id'){d.setAttribute('lang',l);}}catch(e){}})();`,
           }}
         />
       </head>

@@ -3,6 +3,7 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, Download, Search, X } from "lucide-react";
+import { formatDateTime } from "@/lib/core/format";
 
 export interface TransactionRow {
   id: string;
@@ -178,8 +179,8 @@ export function TransactionsTable({ rows }: { rows: TransactionRow[] }) {
                     onClick={() => setSelected(row)}
                     className="hover:bg-slate-50 cursor-pointer"
                   >
-                    <td className="px-5 py-3 text-xs text-slate-600 whitespace-nowrap">
-                      {new Date(row.created_at).toLocaleString("id-ID")}
+                    <td className="px-5 py-3 text-xs text-muted-foreground whitespace-nowrap tabular-nums">
+                      {formatDateTime(row.created_at)}
                     </td>
                     <td className="px-5 py-3">
                       <span
@@ -323,9 +324,9 @@ export function TransactionsTable({ rows }: { rows: TransactionRow[] }) {
                 </>
               )}
 
-              <dt className="text-slate-500">Waktu</dt>
-              <dd className="text-xs text-slate-700 text-right">
-                {new Date(selected.created_at).toLocaleString("id-ID")}
+              <dt className="text-muted-foreground">Waktu</dt>
+              <dd className="text-xs text-foreground text-right tabular-nums">
+                {formatDateTime(selected.created_at)}
               </dd>
             </dl>
 

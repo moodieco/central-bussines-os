@@ -16,7 +16,10 @@ export async function GET(request: Request) {
   const type = searchParams.get("type");
   const from = searchParams.get("from");
   const to = searchParams.get("to");
-  const limit = Math.min(200, Math.max(10, Number(searchParams.get("limit")) || 100));
+  const page = Math.max(1, Number(searchParams.get("page")) || 1);
+  const pageSize = Math.min(100, Math.max(10, Number(searchParams.get("pageSize")) || 25));
+  const rangeFrom = (page - 1) * pageSize;
+  const rangeTo = rangeFrom + pageSize - 1;
 
   const supabase = await createClient();
   let query = supabase
@@ -36,10 +39,11 @@ export async function GET(request: Request) {
       product_variants ( sku, color, size, products ( name ) ),
       profiles ( full_name ),
       outbound_sessions ( session_code )
-    `
+    `,
+      { count: "exact" }
     )
     .order("created_at", { ascending: false })
-    .limit(limit);
+    .range(rangeFrom, rangeTo);
 
   if (type && type !== "ALL") {
     query = query.eq("type", type);
@@ -51,10 +55,15 @@ export async function GET(request: Request) {
     query = query.lte("created_at", `${to}T23:59:59.999Z`);
   }
 
-  const { data, error } = await query;
+  const { data, error, count } = await query;
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  return NextResponse.json({ movements: data ?? [] });
+  return NextResponse.json({
+    movements: data ?? [],
+    total: count ?? (data?.length ?? 0),
+    page,
+    pageSize,
+  });
 }

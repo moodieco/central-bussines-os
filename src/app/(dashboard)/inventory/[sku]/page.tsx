@@ -4,6 +4,7 @@ import { ArrowLeft, Printer } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { requireUserProfile } from "@/lib/auth/session";
 import { QRCodeImage } from "@/components/qr/QRCodeImage";
+import { formatDateTime } from "@/lib/core/format";
 
 export default async function InventoryDetailPage({
   params,
@@ -151,8 +152,8 @@ export default async function InventoryDetailPage({
 
                   return (
                     <tr key={mov.id}>
-                      <td className="px-5 py-3 text-xs text-slate-600">
-                        {new Date(mov.created_at).toLocaleString("id-ID")}
+                      <td className="px-5 py-3 text-xs text-muted-foreground tabular-nums">
+                        {formatDateTime(mov.created_at)}
                       </td>
                       <td className="px-5 py-3 font-mono text-xs text-slate-700">
                         {mov.movement_code}

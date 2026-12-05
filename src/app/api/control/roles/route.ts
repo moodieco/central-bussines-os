@@ -17,7 +17,7 @@ const roleSchema = z.object({
   is_active: z.boolean().optional(),
   permissions: z.array(
     z.object({
-      app_key: z.enum(["warehouse", "finance", "control"]),
+      app_key: z.enum(["warehouse", "finance", "control", "sales"]),
       permission: z.string().min(2),
       can_approve: z.boolean().default(false),
     })
@@ -36,7 +36,7 @@ export async function GET() {
   const admin = createAdminClient();
   const { data, error } = await admin
     .from("roles")
-    .select("*, role_permissions ( id, app_key, permission, can_approve )")
+    .select("id, code, name, description, is_system, is_active, role_permissions ( id, app_key, permission, can_approve )")
     .order("is_system", { ascending: false })
     .order("name", { ascending: true });
 

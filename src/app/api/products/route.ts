@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentUserProfile } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/rbac";
+import { getUserPlatformContext } from "@/lib/core/context";
+import { recordAuditLog } from "@/lib/core/audit";
 
 const variantInputSchema = z.object({
   sku: z
@@ -29,25 +32,66 @@ const createProductSchema = z.object({
   variants: z.array(variantInputSchema).min(1),
 });
 
-export async function GET() {
+const archiveActionSchema = z.object({
+  id: z.string().uuid(),
+  action: z.enum(["archive", "restore"]),
+});
+
+async function canWriteProducts() {
+  const profile = await getCurrentUserProfile();
+  if (!profile || !profile.is_active) return { ok: false as const, status: 401, profile: null };
+  const ctx = await getUserPlatformContext();
+  const allowed = ctx
+    ? ctx.permissions.includes("product:write")
+    : hasPermission(profile.role, "product:write");
+  if (!allowed) return { ok: false as const, status: 403, profile };
+  return { ok: true as const, status: 200, profile };
+}
+
+export async function GET(request: Request) {
   const profile = await getCurrentUserProfile();
   if (!profile || !profile.is_active) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  const { searchParams } = new URL(request.url);
+  const archived = searchParams.get("archived") === "true";
+
   const supabase = await createClient();
-  const { data, error } = await supabase
+  let query = supabase
     .from("products")
     .select(
       `
       *,
+      archived_by_profile:profiles!products_archived_by_fkey ( full_name ),
       product_variants (
         *,
         inventory_balances ( available_qty, finishing_qty, updated_at )
       )
     `
     )
-    .order("created_at", { ascending: false });
+    .eq("is_active", !archived)
+    .order(archived ? "archived_at" : "created_at", { ascending: false });
+
+  const { data, error } = await query;
+
+  // Graceful fallback if 0013 migration (archived_by_fkey) hasn't been executed yet
+  if (error && error.message.includes("archived_by")) {
+    const fallback = await supabase
+      .from("products")
+      .select(
+        `
+        id, product_code, name, category, description, is_active, created_at,
+        product_variants (
+          *,
+          inventory_balances ( available_qty, finishing_qty, updated_at )
+        )
+      `
+      )
+      .eq("is_active", !archived)
+      .order("created_at", { ascending: false });
+    return NextResponse.json({ products: fallback.data ?? [] });
+  }
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -57,13 +101,14 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const profile = await getCurrentUserProfile();
-  if (!profile || !profile.is_active) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await canWriteProducts();
+  if (!auth.ok || !auth.profile) {
+    return NextResponse.json(
+      { error: auth.status === 401 ? "Unauthorized" : "Forbidden" },
+      { status: auth.status }
+    );
   }
-  if (!hasPermission(profile.role, "product:write")) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
+  const profile = auth.profile;
 
   const body = await request.json().catch(() => null);
   const parsed = createProductSchema.safeParse(body);
@@ -128,4 +173,146 @@ export async function POST(request: Request) {
     { product, variants: insertedVariants },
     { status: 201 }
   );
+}
+
+export async function PATCH(request: Request) {
+  const auth = await canWriteProducts();
+  if (!auth.ok || !auth.profile) {
+    return NextResponse.json(
+      { error: auth.status === 401 ? "Unauthorized" : "Forbidden" },
+      { status: auth.status }
+    );
+  }
+
+  const body = await request.json().catch(() => null);
+  const parsed = archiveActionSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Payload tidak valid" }, { status: 400 });
+  }
+
+  const { id, action } = parsed.data;
+  const admin = createAdminClient();
+  const isArchiving = action === "archive";
+
+  const updatePayload: Record<string, unknown> = {
+    is_active: !isArchiving,
+    archived_at: isArchiving ? new Date().toISOString() : null,
+    archived_by: isArchiving ? auth.profile.id : null,
+  };
+
+  let { data: updated, error } = await admin
+    .from("products")
+    .update(updatePayload)
+    .eq("id", id)
+    .select("id, product_code, name, is_active")
+    .single();
+
+  // Fallback if 0013 migration hasn't added archived_at/archived_by yet
+  if (error && error.message.includes("archived_")) {
+    const fallback = await admin
+      .from("products")
+      .update({ is_active: !isArchiving })
+      .eq("id", id)
+      .select("id, product_code, name, is_active")
+      .single();
+    updated = fallback.data;
+    error = fallback.error;
+  }
+
+  if (error || !updated) {
+    return NextResponse.json(
+      { error: error?.message ?? "Produk tidak ditemukan" },
+      { status: 400 }
+    );
+  }
+
+  await recordAuditLog({
+    userId: auth.profile.id,
+    appKey: "warehouse",
+    action: isArchiving ? "PRODUCT_ARCHIVED" : "PRODUCT_RESTORED",
+    entityType: "products",
+    entityId: id,
+    metadata: { product_code: updated.product_code, name: updated.name },
+  });
+
+  return NextResponse.json({ product: updated });
+}
+
+export async function DELETE(request: Request) {
+  const auth = await canWriteProducts();
+  if (!auth.ok || !auth.profile) {
+    return NextResponse.json(
+      { error: auth.status === 401 ? "Unauthorized" : "Forbidden" },
+      { status: auth.status }
+    );
+  }
+
+  const { searchParams } = new URL(request.url);
+  const id = searchParams.get("id");
+  if (!id) {
+    return NextResponse.json({ error: "Product ID wajib diisi" }, { status: 400 });
+  }
+
+  const admin = createAdminClient();
+
+  const { data: product } = await admin
+    .from("products")
+    .select("id, product_code, name, is_active, product_variants ( id )")
+    .eq("id", id)
+    .single();
+
+  if (!product) {
+    return NextResponse.json({ error: "Produk tidak ditemukan" }, { status: 404 });
+  }
+  if (product.is_active) {
+    return NextResponse.json(
+      { error: "Arsipkan produk terlebih dahulu sebelum menghapus permanen." },
+      { status: 400 }
+    );
+  }
+
+  const variantIds = (product.product_variants ?? []).map((v: { id: string }) => v.id);
+
+  if (variantIds.length > 0) {
+    const [movRes, batchRes, hppRes, salesRes] = await Promise.all([
+      admin.from("stock_movements").select("id", { count: "exact", head: true }).in("variant_id", variantIds),
+      admin.from("inventory_batches").select("id", { count: "exact", head: true }).in("variant_id", variantIds),
+      admin.from("hpp_versions").select("id", { count: "exact", head: true }).in("variant_id", variantIds),
+      admin.from("sales_order_items").select("id", { count: "exact", head: true }).in("variant_id", variantIds),
+    ]);
+
+    const movCount = movRes.count ?? 0;
+    const batchCount = batchRes.count ?? 0;
+    const hppCount = hppRes.count ?? 0;
+    const salesCount = salesRes.error ? 0 : (salesRes.count ?? 0);
+
+    if (movCount > 0 || batchCount > 0 || hppCount > 0 || salesCount > 0) {
+      return NextResponse.json(
+        {
+          error:
+            "Produk tidak dapat dihapus permanen karena memiliki riwayat transaksi stok, batch valuasi, HPP, atau penjualan yang wajib dipertahankan. Biarkan di arsip atau pulihkan jika dibutuhkan.",
+        },
+        { status: 409 }
+      );
+    }
+
+    await admin.from("inventory_balances").delete().in("variant_id", variantIds);
+    await admin.from("product_variants").delete().in("id", variantIds);
+  }
+
+  const { error: delError } = await admin.from("products").delete().eq("id", id);
+  if (delError) {
+    return NextResponse.json({ error: delError.message }, { status: 400 });
+  }
+
+  await recordAuditLog({
+    userId: auth.profile.id,
+    appKey: "warehouse",
+    action: "PRODUCT_PERMANENTLY_DELETED",
+    entityType: "products",
+    entityId: id,
+    metadata: { product_code: product.product_code, name: product.name },
+  });
+
+  return NextResponse.json({ success: true });
 }

@@ -2,19 +2,30 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { requireUserProfile } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/rbac";
+import { PaginationBar } from "@/components/kit/pagination-bar";
 import {
   TransactionsTable,
   type TransactionRow,
 } from "@/components/transactions/TransactionsTable";
 
-export default async function TransactionsPage() {
+export default async function TransactionsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string }>;
+}) {
   const profile = await requireUserProfile();
   if (!hasPermission(profile.role, "transactions:read")) {
     redirect("/");
   }
 
+  const { page: pageParam } = await searchParams;
+  const page = Math.max(1, Number(pageParam) || 1);
+  const pageSize = 50;
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+
   const supabase = await createClient();
-  const { data } = await supabase
+  const { data, count } = await supabase
     .from("stock_movements")
     .select(
       `
@@ -30,10 +41,11 @@ export default async function TransactionsPage() {
       product_variants ( sku, color, size, products ( name ) ),
       profiles ( full_name ),
       outbound_sessions ( session_code )
-    `
+    `,
+      { count: "exact" }
     )
     .order("created_at", { ascending: false })
-    .limit(150);
+    .range(from, to);
 
   const rows: TransactionRow[] = (data ?? []).map((m) => {
     const pv = Array.isArray(m.product_variants)
@@ -67,5 +79,17 @@ export default async function TransactionsPage() {
     };
   });
 
-  return <TransactionsTable rows={rows} />;
+  return (
+    <div className="space-y-4">
+      <TransactionsTable rows={rows} />
+      <div className="bg-card rounded-xl border border-border overflow-hidden">
+        <PaginationBar
+          page={page}
+          pageSize={pageSize}
+          total={count ?? rows.length}
+          basePath="/transactions"
+        />
+      </div>
+    </div>
+  );
 }

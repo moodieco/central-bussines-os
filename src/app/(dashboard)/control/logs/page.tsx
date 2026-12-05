@@ -1,15 +1,29 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAppAccess } from "@/lib/core/context";
+import { formatDateTime } from "@/lib/core/format";
+import { PaginationBar } from "@/components/kit/pagination-bar";
 
-export default async function ControlAuditLogsPage() {
+export default async function ControlAuditLogsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string }>;
+}) {
   await requireAppAccess("control", "audit:read");
+  const { page: pageParam } = await searchParams;
+  const page = Math.max(1, Number(pageParam) || 1);
+  const pageSize = 50;
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+
   const admin = createAdminClient();
 
-  const { data: logs } = await admin
+  const { data: logs, count } = await admin
     .from("audit_logs")
-    .select("*, profiles ( full_name )")
+    .select("id, action, entity_type, entity_id, app_key, metadata, created_at, profiles ( full_name )", {
+      count: "exact",
+    })
     .order("created_at", { ascending: false })
-    .limit(150);
+    .range(from, to);
 
   return (
     <div className="space-y-6">
@@ -56,8 +70,8 @@ export default async function ControlAuditLogsPage() {
                     "warehouse";
                   return (
                     <tr key={log.id}>
-                      <td className="px-5 py-3 text-xs text-slate-500 whitespace-nowrap">
-                        {new Date(log.created_at).toLocaleString("id-ID")}
+                      <td className="px-5 py-3 text-xs text-muted-foreground whitespace-nowrap tabular-nums">
+                        {formatDateTime(log.created_at)}
                       </td>
                       <td className="px-5 py-3">
                         <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-700 uppercase">
@@ -81,6 +95,12 @@ export default async function ControlAuditLogsPage() {
             </tbody>
           </table>
         </div>
+        <PaginationBar
+          page={page}
+          pageSize={pageSize}
+          total={count ?? (logs?.length ?? 0)}
+          basePath="/control/logs"
+        />
       </div>
     </div>
   );

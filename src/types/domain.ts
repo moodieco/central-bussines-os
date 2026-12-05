@@ -1,6 +1,16 @@
-export type UserRole = "owner" | "admin" | "warehouse" | "finishing" | "marketer";
+export type UserRole =
+  | "owner"
+  | "super_admin"
+  | "admin"
+  | "manager"
+  | "supervisor"
+  | "staff"
+  | "warehouse"
+  | "finishing"
+  | "marketer"
+  | "host_live";
 
-export type AppKey = "warehouse" | "finance" | "control";
+export type AppKey = "warehouse" | "finance" | "control" | "sales";
 
 export type Permission =
   // Warehouse permissions
@@ -19,6 +29,14 @@ export type Permission =
   | "finance:approve"
   | "hpp:manage"
   | "accounting:post"
+  // Sales permissions
+  | "sales.view"
+  | "sales.transaction.create"
+  | "sales.transaction.edit"
+  | "sales.transaction.cancel"
+  | "sales.discount.manage"
+  | "sales.reports.view"
+  | "sales.reconciliation.view"
   // Central Control permissions
   | "users:manage"
   | "roles:manage"
