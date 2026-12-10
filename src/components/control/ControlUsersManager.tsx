@@ -86,23 +86,25 @@ interface ControlUsersManagerProps {
 const APP_LABELS: Record<AppKey, string> = {
   warehouse: "Warehouse",
   finance: "Finance",
-  sales: "Sales",
+  production: "Production",
   control: "Central Control",
 };
 
-const ALL_APP_KEYS: AppKey[] = ["warehouse", "finance", "sales", "control"];
+const ALL_APP_KEYS: AppKey[] = ["warehouse", "finance", "production", "control"];
 
 const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
   { value: "owner", label: "Owner" },
   { value: "super_admin", label: "Super Admin" },
   { value: "admin", label: "Admin" },
+  { value: "admin_production", label: "Admin Production" },
+  { value: "staff_production", label: "Staff Production" },
   { value: "manager", label: "Manager" },
   { value: "supervisor", label: "Supervisor" },
   { value: "staff", label: "Staff" },
   { value: "warehouse", label: "Warehouse" },
   { value: "finishing", label: "Finishing" },
   { value: "marketer", label: "Marketer" },
-  { value: "host_live", label: "Host Live" },
+  { value: "host_live", label: "Host Live (Employee)" },
 ];
 
 export function ControlUsersManager({
@@ -189,13 +191,16 @@ export function ControlUsersManager({
   }, [page, debouncedSearch]);
 
   function getDisplayApps(u: EnrichedUserProfile): AppKey[] {
-    const appsForUser = userApps
-      .filter((a) => a.user_id === u.id && a.has_access)
-      .map((a) => a.app_key);
-    if (appsForUser.length > 0) return appsForUser;
+    const explicitRows = userApps.filter((a) => a.user_id === u.id);
+    const appsForUser = explicitRows
+      .filter((a) => a.has_access)
+      .map((a) => a.app_key)
+      .filter((k): k is AppKey => ALL_APP_KEYS.includes(k));
+    if (explicitRows.length > 0) return appsForUser;
     if (u.role === "owner" || u.role === "super_admin") return ALL_APP_KEYS;
-    if (u.role === "host_live") return ["sales"];
-    if (u.role === "admin") return ["warehouse", "control", "sales"];
+    if (u.role === "host_live") return [];
+    if (u.role === "admin") return ["warehouse", "production", "control"];
+    if (u.role === "admin_production" || u.role === "staff_production") return ["production"];
     return ["warehouse"];
   }
 

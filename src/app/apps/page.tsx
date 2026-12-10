@@ -22,9 +22,20 @@ export default async function AppsSelectionPage() {
     redirect(accessibleApps[0].base_path);
   }
 
-  // Fallback if no apps are configured
+  // Fallback if employee has no app access
   if (accessibleApps.length === 0) {
-    redirect("/");
+    return (
+      <PreferencesProvider initialPreferences={initialPreferences}>
+        <main className="min-h-screen bg-page text-foreground flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-2xl border border-border bg-card p-6 text-center space-y-2 shadow-surface">
+            <h1 className="text-lg font-bold text-foreground">Akses Aplikasi Belum Diaktifkan</h1>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Akun Anda terdaftar sebagai karyawan di Central Control tanpa akses modul aplikasi. Hubungi Owner atau Admin untuk mengaktifkan akses aplikasi jika diperlukan.
+            </p>
+          </div>
+        </main>
+      </PreferencesProvider>
+    );
   }
 
   return (

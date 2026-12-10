@@ -6,9 +6,10 @@ import { motion, useReducedMotion } from "motion/react";
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  BarChart3,
   Boxes,
   Building2,
+  ClipboardList,
+  Factory,
   FileSpreadsheet,
   KeyRound,
   Landmark,
@@ -16,8 +17,7 @@ import {
   QrCode,
   Receipt,
   ShieldCheck,
-  ShoppingBag,
-  TrendingUp,
+  Truck,
   Users,
   Wallet,
 } from "lucide-react";
@@ -42,10 +42,10 @@ export const DEFAULT_ICONS: Record<AppKey, FolderMiniIcon[]> = {
     { id: "fin-acc", icon: FileSpreadsheet, label: "Accounting" },
     { id: "fin-tx", icon: Receipt, label: "Transactions" },
   ],
-  sales: [
-    { id: "sls-rev", icon: TrendingUp, label: "Revenue" },
-    { id: "sls-ord", icon: ShoppingBag, label: "Orders" },
-    { id: "sls-rep", icon: BarChart3, label: "Analytics" },
+  production: [
+    { id: "prd-ord", icon: ClipboardList, label: "Orders" },
+    { id: "prd-dsp", icon: Truck, label: "Dispatch" },
+    { id: "prd-fac", icon: Factory, label: "Production" },
   ],
   control: [
     { id: "ctrl-usr", icon: Users, label: "Users" },
@@ -78,7 +78,7 @@ const APP_FOLDER_THEME: Record<
     miniBg: "bg-bento-mint/80 text-emerald-900 dark:text-emerald-100",
     hoverBorder: "hover:border-emerald-400/70",
   },
-  sales: {
+  production: {
     folderTab: "bg-bento-coral/90 border-rose-300/60 dark:border-rose-500/30",
     folderBody: "bg-card hover:bg-bento-coral/20",
     iconBg: "bg-bento-coral text-rose-900 dark:text-rose-100",
@@ -97,7 +97,7 @@ const APP_FOLDER_THEME: Record<
 const MAIN_APP_ICONS: Record<AppKey, React.ComponentType<{ className?: string }>> = {
   warehouse: Boxes,
   finance: Landmark,
-  sales: ShoppingBag,
+  production: Factory,
   control: ShieldCheck,
 };
 

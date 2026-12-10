@@ -73,18 +73,21 @@ export default async function ControlOverviewPage() {
     entityCounts.set(l.entity_type, (entityCounts.get(l.entity_type) ?? 0) + 1);
   }
 
+  const validAppKeys = new Set(["warehouse", "finance", "production", "control"]);
   const appsList = appsRes.error
     ? [
         { key: "warehouse", name: "Warehouse OS", is_enabled: true },
         { key: "finance", name: "Finance OS", is_enabled: true },
-        { key: "sales", name: "Sales OS", is_enabled: true },
+        { key: "production", name: "Production OS", is_enabled: true },
         { key: "control", name: "Central Control", is_enabled: true },
       ]
-    : (appsRes.data ?? []).map((a) => ({
-        key: a.key,
-        name: a.name ?? a.key,
-        is_enabled: Boolean(a.is_enabled),
-      }));
+    : (appsRes.data ?? [])
+        .filter((a) => validAppKeys.has(a.key))
+        .map((a) => ({
+          key: a.key,
+          name: a.name ?? a.key,
+          is_enabled: Boolean(a.is_enabled),
+        }));
 
   const widgetData: ControlWidgetBoardData = {
     totalUsers,

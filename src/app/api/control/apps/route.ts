@@ -6,14 +6,14 @@ import { recordAuditLog } from "@/lib/core/audit";
 
 const toggleAppSchema = z.object({
   mode: z.literal("app_status"),
-  key: z.enum(["warehouse", "finance", "control"]),
+  key: z.enum(["warehouse", "finance", "production", "control"]),
   is_enabled: z.boolean(),
 });
 
 const userAccessSchema = z.object({
   mode: z.literal("user_access"),
   user_id: z.string().uuid(),
-  app_key: z.enum(["warehouse", "finance", "control"]),
+  app_key: z.enum(["warehouse", "finance", "production", "control"]),
   has_access: z.boolean(),
 });
 

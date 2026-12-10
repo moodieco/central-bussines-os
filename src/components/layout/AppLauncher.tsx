@@ -2,15 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Boxes, Landmark, ShieldCheck, ShoppingBag } from "lucide-react";
+import { Boxes, Factory, Landmark, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AppKey, PlatformApp } from "@/types/domain";
 
 const APP_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   Boxes,
   Landmark,
+  Factory,
   ShieldCheck,
-  ShoppingBag,
 };
 
 const APP_STYLES: Record<
@@ -29,17 +29,17 @@ const APP_STYLES: Record<
     ring: "ring-emerald-400/40 border-emerald-400/50 bg-bento-mint/40",
     dot: "bg-emerald-500",
   },
+  production: {
+    bg: "bg-bento-coral text-rose-900 dark:text-rose-100 border border-rose-300/60 dark:border-rose-500/30",
+    text: "text-rose-700 dark:text-rose-300",
+    ring: "ring-rose-400/40 border-rose-400/50 bg-bento-coral/40",
+    dot: "bg-rose-500",
+  },
   control: {
     bg: "bg-bento-violet text-violet-900 dark:text-violet-100 border border-violet-300/60 dark:border-violet-500/30",
     text: "text-violet-700 dark:text-violet-300",
     ring: "ring-violet-400/40 border-violet-400/50 bg-bento-violet/40",
     dot: "bg-violet-500",
-  },
-  sales: {
-    bg: "bg-bento-coral text-rose-900 dark:text-rose-100 border border-rose-300/60 dark:border-rose-500/30",
-    text: "text-rose-700 dark:text-rose-300",
-    ring: "ring-rose-400/40 border-rose-400/50 bg-bento-coral/40",
-    dot: "bg-rose-500",
   },
 };
 

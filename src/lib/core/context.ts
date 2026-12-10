@@ -13,9 +13,14 @@ import type {
 } from "@/types/domain";
 
 function getLegacyAccessibleAppKeys(role: UserRole): AppKey[] {
-  if (role === "owner") return ["warehouse", "finance", "control", "sales"];
-  if (role === "admin") return ["warehouse", "control", "sales"];
-  if (role === "host_live") return ["sales"];
+  if (role === "owner" || role === "super_admin") {
+    return ["warehouse", "finance", "production", "control"];
+  }
+  if (role === "admin") return ["warehouse", "production", "control"];
+  if (role === "admin_production" || role === "staff_production") {
+    return ["production"];
+  }
+  if (role === "host_live") return [];
   return ["warehouse"];
 }
 
@@ -65,14 +70,23 @@ export const getUserPlatformContext = cache(
         };
       }
 
-      const enabledApps = (appsRes.data ?? []) as PlatformApp[];
+      const dbApps = (appsRes.data ?? []) as Array<Omit<PlatformApp, "key"> & { key: string }>;
+      // Filter out archived 'sales' app and ensure 'production' is available if migration not yet run
+      const validAppKeys = new Set<string>(["warehouse", "finance", "production", "control"]);
+      let enabledApps = dbApps.filter((a) => validAppKeys.has(a.key)) as PlatformApp[];
+      if (!enabledApps.some((a) => a.key === "production")) {
+        const prodDefault = DEFAULT_PLATFORM_APPS.find((a) => a.key === "production");
+        if (prodDefault) {
+          enabledApps = [...enabledApps, prodDefault].sort((a, b) => a.sort_order - b.sort_order);
+        }
+      }
       const accessRows = (accessRes.data ?? []) as {
-        app_key: AppKey;
+        app_key: string;
         has_access: boolean;
       }[];
 
       const accessibleApps = enabledApps.filter((app) => {
-        if (profile.role === "owner") return true;
+        if (profile.role === "owner" || profile.role === "super_admin") return true;
         const explicit = accessRows.find((r) => r.app_key === app.key);
         if (explicit) return explicit.has_access;
         return legacyApps.includes(app.key);
@@ -108,7 +122,7 @@ export const getUserPlatformContext = cache(
         profile,
         email,
         accessibleApps:
-          accessibleApps.length > 0
+          accessibleApps.length > 0 || accessRows.length > 0 || legacyApps.length === 0
             ? accessibleApps
             : DEFAULT_PLATFORM_APPS.filter((a) => legacyApps.includes(a.key)),
         permissions: Array.from(permSet),

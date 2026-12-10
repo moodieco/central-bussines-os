@@ -5,7 +5,7 @@ import { getUserPlatformContext } from "@/lib/core/context";
 import { packLayout } from "@/lib/widgets/types";
 
 const layoutSchema = z.object({
-  app_key: z.enum(["warehouse", "finance", "sales", "control"]),
+  app_key: z.enum(["warehouse", "finance", "production", "control"]),
   layout: z.array(
     z.object({
       instanceId: z.string().min(1),
@@ -38,7 +38,7 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const appKey = searchParams.get("app_key");
-  if (!appKey || !["warehouse", "finance", "sales", "control"].includes(appKey)) {
+  if (!appKey || !["warehouse", "finance", "production", "control"].includes(appKey)) {
     return NextResponse.json({ error: "Invalid app_key" }, { status: 400 });
   }
 

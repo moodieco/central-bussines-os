@@ -1,5 +1,24 @@
 import type { Permission, UserRole } from "@/types/domain";
 
+const ALL_PRODUCTION_PERMS: Permission[] = [
+  "production.view",
+  "production.order.create",
+  "production.order.edit",
+  "production.order.approve",
+  "production.procurement.view",
+  "production.procurement.create",
+  "production.vendor.manage",
+  "production.dispatch.create",
+  "production.dispatch.approve",
+  "production.tracking.view",
+  "production.receiving.create",
+  "production.receiving.approve",
+  "production.delivery_order.create",
+  "production.delivery_order.print",
+  "production.cost.view",
+  "production.reports.view",
+];
+
 const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
   owner: [
     "inventory:read",
@@ -16,13 +35,7 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "finance:approve",
     "hpp:manage",
     "accounting:post",
-    "sales.view",
-    "sales.transaction.create",
-    "sales.transaction.edit",
-    "sales.transaction.cancel",
-    "sales.discount.manage",
-    "sales.reports.view",
-    "sales.reconciliation.view",
+    ...ALL_PRODUCTION_PERMS,
     "users:manage",
     "roles:manage",
     "org:manage",
@@ -45,13 +58,7 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "finance:approve",
     "hpp:manage",
     "accounting:post",
-    "sales.view",
-    "sales.transaction.create",
-    "sales.transaction.edit",
-    "sales.transaction.cancel",
-    "sales.discount.manage",
-    "sales.reports.view",
-    "sales.reconciliation.view",
+    ...ALL_PRODUCTION_PERMS,
     "users:manage",
     "roles:manage",
     "org:manage",
@@ -67,8 +74,22 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "transactions:read",
     "finishing:manage",
     "reports:read",
+    ...ALL_PRODUCTION_PERMS,
     "users:manage",
     "audit:read",
+  ],
+  admin_production: [...ALL_PRODUCTION_PERMS, "inventory:read"],
+  staff_production: [
+    "production.view",
+    "production.order.create",
+    "production.procurement.view",
+    "production.procurement.create",
+    "production.dispatch.create",
+    "production.tracking.view",
+    "production.receiving.create",
+    "production.delivery_order.create",
+    "production.delivery_order.print",
+    "inventory:read",
   ],
   manager: [
     "inventory:read",
@@ -77,12 +98,12 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "outbound:scan",
     "transactions:read",
     "reports:read",
-    "sales.view",
-    "sales.transaction.create",
-    "sales.transaction.edit",
-    "sales.discount.manage",
-    "sales.reports.view",
-    "sales.reconciliation.view",
+    "production.view",
+    "production.order.create",
+    "production.order.edit",
+    "production.order.approve",
+    "production.tracking.view",
+    "production.reports.view",
   ],
   supervisor: [
     "inventory:read",
@@ -90,8 +111,8 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "outbound:scan",
     "transactions:read",
     "finishing:manage",
-    "sales.view",
-    "sales.transaction.create",
+    "production.view",
+    "production.tracking.view",
   ],
   staff: [
     "inventory:read",
@@ -103,6 +124,9 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "outbound:scan",
     "qr:print",
     "transactions:read",
+    "production.view",
+    "production.receiving.create",
+    "production.delivery_order.print",
   ],
   finishing: [
     "inventory:read",
@@ -114,11 +138,8 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "requests:create",
     "reports:read",
   ],
-  host_live: [
-    "inventory:read",
-    "sales.view",
-    "sales.transaction.create",
-  ],
+  // Employee-only record by default; no app access unless explicitly assigned in Central Control
+  host_live: [],
 };
 
 export function hasPermission(role: UserRole, permission: Permission): boolean {
@@ -133,8 +154,11 @@ export function getDefaultRouteForRole(role: UserRole): string {
   if (role === "warehouse") {
     return "/stock-out";
   }
+  if (role === "admin_production" || role === "staff_production") {
+    return "/production";
+  }
   if (role === "host_live") {
-    return "/sales";
+    return "/apps";
   }
   return "/";
 }
@@ -237,5 +261,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   warehouse: "Warehouse",
   finishing: "Finishing",
   marketer: "Marketer",
-  host_live: "Host Live",
+  host_live: "Host Live (Employee)",
+  admin_production: "Admin Production",
+  staff_production: "Staff Production",
 };

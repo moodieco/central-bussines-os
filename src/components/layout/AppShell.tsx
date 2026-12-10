@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Activity,
   Archive,
   ArrowDownLeft,
   ArrowLeftRight,
@@ -11,11 +12,13 @@ import {
   BookOpen,
   Boxes,
   Building2,
+  Calculator,
   CheckSquare,
   ChevronRight,
   ClipboardList,
+  Factory,
   FileSpreadsheet,
-  GitCompareArrows,
+  FileText,
   History,
   KeyRound,
   Landmark,
@@ -25,6 +28,7 @@ import {
   LogOut,
   Menu,
   Package,
+  PackageCheck,
   PanelLeftClose,
   PanelLeftOpen,
   Printer,
@@ -34,9 +38,10 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
-  ShoppingBag,
+  ShoppingCart,
   SlidersHorizontal,
   Tags,
+  Truck,
   Users,
   X,
 } from "lucide-react";
@@ -47,7 +52,7 @@ import {
   DEFAULT_PLATFORM_APPS,
   detectActiveApp,
   FINANCE_NAV_ITEMS,
-  SALES_NAV_ITEMS,
+  PRODUCTION_NAV_ITEMS,
   type AppNavItem,
 } from "@/lib/core/apps";
 import { cn } from "@/lib/utils";
@@ -89,6 +94,13 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   Building2,
   LayoutGrid,
   Settings,
+  Factory,
+  ShoppingCart,
+  Truck,
+  Activity,
+  PackageCheck,
+  FileText,
+  Calculator,
 };
 
 const APP_BRANDING: Record<
@@ -136,16 +148,16 @@ const APP_BRANDING: Record<
       "bg-bento-violet/80 text-violet-900 dark:text-violet-200 border-violet-300/60 dark:border-violet-500/30",
     homeHref: "/control",
   },
-  sales: {
-    title: "Sales OS",
-    shortTitle: "Sales",
+  production: {
+    title: "Production OS",
+    shortTitle: "Production",
     subtitle: "Central Business OS",
-    icon: ShoppingBag,
+    icon: Factory,
     badgeClass:
       "bg-bento-coral text-rose-900 dark:text-rose-100 border border-rose-300/60 dark:border-rose-500/30",
     pillClass:
       "bg-bento-coral/80 text-rose-900 dark:text-rose-200 border-rose-300/60 dark:border-rose-500/30",
-    homeHref: "/sales",
+    homeHref: "/production",
   },
 };
 
@@ -198,9 +210,9 @@ export function AppShell({
   } else if (activeApp === "control") {
     navItems = filterAppNav(CONTROL_NAV_ITEMS);
     groups = ["Core", "Access & Identity", "Platform", "Governance"];
-  } else if (activeApp === "sales") {
-    navItems = filterAppNav(SALES_NAV_ITEMS);
-    groups = ["Overview", "Operations", "Reporting"];
+  } else if (activeApp === "production") {
+    navItems = filterAppNav(PRODUCTION_NAV_ITEMS);
+    groups = ["Overview", "Materials", "Production", "Partners & Docs"];
   } else {
     navItems = filterAppNav(
       NAV_ITEMS.map((item) => ({
@@ -253,9 +265,9 @@ export function AppShell({
         list.push({ app: "finance", appLabel: "Finance", label: item.label, href: item.href, icon: item.icon });
       }
     }
-    if (allowedKeys.has("sales")) {
-      for (const item of filterAppNav(SALES_NAV_ITEMS)) {
-        list.push({ app: "sales", appLabel: "Sales", label: item.label, href: item.href, icon: item.icon });
+    if (allowedKeys.has("production")) {
+      for (const item of filterAppNav(PRODUCTION_NAV_ITEMS)) {
+        list.push({ app: "production", appLabel: "Production", label: item.label, href: item.href, icon: item.icon });
       }
     }
     if (allowedKeys.has("control")) {

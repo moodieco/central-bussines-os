@@ -2,12 +2,13 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Boxes, Check, Landmark, ShieldCheck } from "lucide-react";
+import { Boxes, Check, Factory, Landmark, ShieldCheck } from "lucide-react";
 import type { AppKey, PlatformApp, UserProfile } from "@/types/domain";
 
 const APP_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   Boxes,
   Landmark,
+  Factory,
   ShieldCheck,
 };
 
