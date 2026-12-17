@@ -2,8 +2,9 @@
 
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight, Download, Search, X } from "lucide-react";
-import { formatDateTime } from "@/lib/core/format";
+import { useRouter } from "next/navigation";
+import { Download, Search, X } from "lucide-react";
+import { sanitizeCsvCell, formatDateTime } from "@/lib/core/format";
 
 export interface TransactionRow {
   id: string;
@@ -24,17 +25,32 @@ export interface TransactionRow {
 
 const PAGE_SIZE = 50;
 
-export function TransactionsTable({ rows }: { rows: TransactionRow[] }) {
-  const [search, setSearch] = useState("");
+export function TransactionsTable({
+  rows,
+  initialType = "ALL",
+  initialSearch = "",
+}: {
+  rows: TransactionRow[];
+  initialType?: string;
+  initialSearch?: string;
+}) {
+  const router = useRouter();
+  const [search, setSearch] = useState(initialSearch);
   const deferredSearch = useDeferredValue(search);
-  const [typeFilter, setTypeFilter] = useState<string>("ALL");
+  const [typeFilter, setTypeFilter] = useState<string>(initialType);
   const [selected, setSelected] = useState<TransactionRow | null>(null);
-  const [currentPage, setCurrentPage] = useState(1);
 
-  // Reset page when search/filter changes
   useEffect(() => {
-    setCurrentPage(1);
-  }, [deferredSearch, typeFilter]);
+    setTypeFilter(initialType);
+  }, [initialType]);
+
+  function applyServerFilter(nextType: string, nextSearch: string) {
+    const params = new URLSearchParams();
+    if (nextType && nextType !== "ALL") params.set("type", nextType);
+    if (nextSearch.trim()) params.set("search", nextSearch.trim());
+    const qs = params.toString();
+    router.push(qs ? `/transactions?${qs}` : "/transactions");
+  }
 
   const filtered = useMemo(() => {
     const q = deferredSearch.trim().toLowerCase();
@@ -51,11 +67,7 @@ export function TransactionsTable({ rows }: { rows: TransactionRow[] }) {
     });
   }, [rows, deferredSearch, typeFilter]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const paginatedRows = filtered.slice(
-    (currentPage - 1) * PAGE_SIZE,
-    currentPage * PAGE_SIZE
-  );
+  const paginatedRows = filtered;
 
   function exportCsv() {
     const header = [
@@ -76,13 +88,15 @@ export function TransactionsTable({ rows }: { rows: TransactionRow[] }) {
         r.movement_code,
         r.type,
         r.sku,
-        `"${r.product_name.replace(/"/g, '""')}"`,
+        r.product_name,
         String(r.quantity_delta),
         String(r.stock_before),
         String(r.stock_after),
-        `"${r.user_name.replace(/"/g, '""')}"`,
+        r.user_name,
         r.session_code ?? "",
-      ].join(",")
+      ]
+        .map((c) => sanitizeCsvCell(c))
+        .join(",")
     );
     const blob = new Blob([[header.join(","), ...csvRows].join("\n")], {
       type: "text/csv;charset=utf-8;",
@@ -122,9 +136,15 @@ export function TransactionsTable({ rows }: { rows: TransactionRow[] }) {
           <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            placeholder="Cari SKU, kode transaksi, user, atau session..."
+            placeholder="Cari SKU, kode transaksi, user, atau session (Enter)..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                applyServerFilter(typeFilter, search);
+              }
+            }}
             className="w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
           />
         </div>
@@ -137,7 +157,10 @@ export function TransactionsTable({ rows }: { rows: TransactionRow[] }) {
           ].map((tab) => (
             <button
               key={tab.key}
-              onClick={() => setTypeFilter(tab.key)}
+              onClick={() => {
+                setTypeFilter(tab.key);
+                applyServerFilter(tab.key, search);
+              }}
               className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
                 typeFilter === tab.key
                   ? "bg-slate-900 text-white"
@@ -230,36 +253,6 @@ export function TransactionsTable({ rows }: { rows: TransactionRow[] }) {
             </tbody>
           </table>
         </div>
-
-        {/* Pagination Bar */}
-        {filtered.length > PAGE_SIZE && (
-          <div className="flex items-center justify-between border-t border-slate-200 px-5 py-3">
-            <p className="text-xs text-slate-500">
-              Menampilkan {(currentPage - 1) * PAGE_SIZE + 1}–
-              {Math.min(currentPage * PAGE_SIZE, filtered.length)} dari{" "}
-              {filtered.length} transaksi
-            </p>
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                disabled={currentPage === 1}
-                className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <span className="text-xs font-medium text-slate-700 px-2">
-                {currentPage} / {totalPages}
-              </span>
-              <button
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                disabled={currentPage === totalPages}
-                className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Transaction Detail Modal */}

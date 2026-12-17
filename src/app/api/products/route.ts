@@ -1,9 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getCurrentUserProfile } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/auth/rbac";
 import { getUserPlatformContext } from "@/lib/core/context";
 import { recordAuditLog } from "@/lib/core/audit";
 
@@ -11,9 +8,9 @@ const variantInputSchema = z.object({
   sku: z
     .string()
     .trim()
-    .min(2)
     .max(64)
-    .transform((v) => v.toUpperCase().replace(/\s+/g, "-")),
+    .optional()
+    .transform((v) => (v ? v.toUpperCase().replace(/\s+/g, "-") : "")),
   color: z.string().trim().min(1).max(60),
   size: z.string().trim().min(1).max(30),
   min_stock_threshold: z.coerce.number().int().min(0).default(10),
@@ -23,9 +20,9 @@ const createProductSchema = z.object({
   product_code: z
     .string()
     .trim()
-    .min(2)
     .max(40)
-    .transform((v) => v.toUpperCase().replace(/\s+/g, "-")),
+    .optional()
+    .transform((v) => (v ? v.toUpperCase().replace(/\s+/g, "-") : "")),
   name: z.string().trim().min(2).max(120),
   category: z.string().trim().max(80).optional().nullable(),
   description: z.string().trim().max(500).optional().nullable(),
@@ -38,26 +35,22 @@ const archiveActionSchema = z.object({
 });
 
 async function canWriteProducts() {
-  const profile = await getCurrentUserProfile();
-  if (!profile || !profile.is_active) return { ok: false as const, status: 401, profile: null };
   const ctx = await getUserPlatformContext();
-  const allowed = ctx
-    ? ctx.permissions.includes("product:write")
-    : hasPermission(profile.role, "product:write");
-  if (!allowed) return { ok: false as const, status: 403, profile };
-  return { ok: true as const, status: 200, profile };
+  if (!ctx) return { ok: false as const, status: 401, profile: null };
+  if (!ctx.permissions.includes("product:write")) return { ok: false as const, status: 403, profile: ctx.profile };
+  return { ok: true as const, status: 200, profile: ctx.profile };
 }
 
 export async function GET(request: Request) {
-  const profile = await getCurrentUserProfile();
-  if (!profile || !profile.is_active) {
+  const ctx = await getUserPlatformContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   const { searchParams } = new URL(request.url);
   const archived = searchParams.get("archived") === "true";
 
-  const supabase = await createClient();
+  const supabase = createAdminClient();
   let query = supabase
     .from("products")
     .select(
@@ -119,13 +112,20 @@ export async function POST(request: Request) {
     );
   }
 
-  const { product_code, name, category, description, variants } = parsed.data;
-  const supabase = await createClient();
+  const { product_code: rawCode, name, category, description, variants } = parsed.data;
+  const supabase = createAdminClient();
+  const autoProdCode =
+    rawCode && rawCode.length >= 2
+      ? rawCode
+      : `PRD-${name
+          .toUpperCase()
+          .replace(/[^A-Z0-9]+/g, "")
+          .slice(0, 4) || "ITEM"}-${Date.now().toString().slice(-4)}`;
 
   const { data: product, error: prodError } = await supabase
     .from("products")
     .insert({
-      product_code,
+      product_code: autoProdCode,
       name,
       category: category || null,
       description: description || null,
@@ -143,7 +143,10 @@ export async function POST(request: Request) {
 
   const variantRows = variants.map((v) => ({
     product_id: product.id,
-    sku: v.sku,
+    sku:
+      v.sku && v.sku.length >= 2
+        ? v.sku
+        : `${autoProdCode}-${v.color.toUpperCase().replace(/[^A-Z0-9]+/g, "").slice(0, 3)}-${v.size.toUpperCase().replace(/[^A-Z0-9]+/g, "")}`,
     color: v.color,
     size: v.size,
     min_stock_threshold: v.min_stock_threshold,
@@ -161,7 +164,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const balanceRows = insertedVariants.map((v) => ({
+  const balanceRows = (insertedVariants as Array<{ id: string }>).map((v) => ({
     variant_id: v.id,
     available_qty: 0,
     finishing_qty: 0,

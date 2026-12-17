@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getUserPlatformContext } from "@/lib/core/context";
 import { recordAuditLog } from "@/lib/core/audit";
+import { adjustFinanceAccountBalance, recordLinkedFinanceTransaction } from "@/lib/finance/accounts";
 
 const createBillSchema = z.object({
   supplier_name: z.string().trim().min(2).max(120),
@@ -15,7 +16,7 @@ const createBillSchema = z.object({
 
 const paymentSchema = z.object({
   payable_id: z.string().uuid(),
-  account_id: z.string().uuid().optional().nullable(),
+  account_id: z.string().uuid(),
   payment_date: z.string().min(8),
   amount: z.coerce.number().positive(),
   payment_method: z.string().trim().min(2).default("bank_transfer"),
@@ -58,6 +59,7 @@ export async function POST(request: Request) {
   const { data, error } = await admin
     .from("accounts_payable")
     .insert({
+      organization_id: ctx.profile.organization_id ?? null,
       bill_code: code,
       supplier_name: parsed.data.supplier_name,
       supplier_contact: parsed.data.supplier_contact ?? null,
@@ -96,7 +98,7 @@ export async function PATCH(request: Request) {
   const body = await request.json().catch(() => null);
   const parsed = paymentSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Data pembayaran tidak valid" }, { status: 400 });
+    return NextResponse.json({ error: "Data pembayaran tidak valid (akun kas/bank wajib dipilih)" }, { status: 400 });
   }
 
   const admin = createAdminClient();
@@ -118,16 +120,30 @@ export async function PATCH(request: Request) {
     );
   }
 
-  await admin.from("ap_payments").insert({
-    payable_id: bill.id,
-    account_id: parsed.data.account_id ?? null,
-    payment_date: parsed.data.payment_date,
-    amount: parsed.data.amount,
-    payment_method: parsed.data.payment_method,
-    reference_no: parsed.data.reference_no ?? null,
-    notes: parsed.data.notes ?? null,
-    created_by: ctx.profile.id,
+  // Atomic check & deduct balance BEFORE creating payment record (no negative balance!)
+  const balRes = await adjustFinanceAccountBalance({
+    admin,
+    accountId: parsed.data.account_id,
+    delta: -parsed.data.amount,
   });
+  if (!balRes.ok) {
+    return NextResponse.json({ error: balRes.error }, { status: 400 });
+  }
+
+  const { data: paymentRow } = await admin
+    .from("ap_payments")
+    .insert({
+      payable_id: bill.id,
+      account_id: parsed.data.account_id,
+      payment_date: parsed.data.payment_date,
+      amount: parsed.data.amount,
+      payment_method: parsed.data.payment_method,
+      reference_no: parsed.data.reference_no ?? null,
+      notes: parsed.data.notes ?? null,
+      created_by: ctx.profile.id,
+    })
+    .select("id")
+    .single();
 
   const newPaid = Number(bill.paid_amount) + parsed.data.amount;
   const newStatus = newPaid >= Number(bill.total_amount) - 0.01 ? "paid" : "partial";
@@ -141,22 +157,39 @@ export async function PATCH(request: Request) {
     })
     .eq("id", bill.id);
 
-  if (parsed.data.account_id) {
-    const { data: acc } = await admin
-      .from("finance_accounts")
-      .select("id, current_balance")
-      .eq("id", parsed.data.account_id)
-      .single();
-    if (acc) {
-      await admin
-        .from("finance_accounts")
-        .update({
-          current_balance: Number(acc.current_balance) - parsed.data.amount,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", acc.id);
-    }
+  // Sync linked fabric_procurement or production_costs billing_status if applicable
+  if (bill.source_type === "fabric_procurement" && bill.source_id) {
+    await admin
+      .from("fabric_procurements")
+      .update({
+        payment_status: newStatus === "paid" ? "PAID" : "PARTIAL",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", bill.source_id);
   }
+  await admin
+    .from("production_costs")
+    .update({
+      billing_status: newStatus === "paid" ? "PAID" : "PARTIAL",
+    })
+    .eq("payable_id", bill.id);
+
+  // Record every AP settlement inside Finance Transactions
+  await recordLinkedFinanceTransaction({
+    admin,
+    organizationId: ctx.profile.organization_id,
+    transactionCode: `AP-${bill.bill_code}-${Date.now().toString().slice(-4)}`,
+    idempotencyKey: paymentRow?.id ? `ap-pay-${paymentRow.id}` : undefined,
+    type: "supplier_payment",
+    accountId: parsed.data.account_id,
+    category: "Accounts Payable",
+    amount: parsed.data.amount,
+    transactionDate: parsed.data.payment_date,
+    counterpartyName: bill.supplier_name,
+    description: `Pembayaran AP ${bill.bill_code}${parsed.data.reference_no ? ` · Ref: ${parsed.data.reference_no}` : ""}${bill.notes ? ` (${bill.notes})` : ""}`,
+    attachmentName: parsed.data.reference_no ?? `ap_payable:${bill.id}`,
+    userId: ctx.profile.id,
+  });
 
   await recordAuditLog({
     userId: ctx.profile.id,

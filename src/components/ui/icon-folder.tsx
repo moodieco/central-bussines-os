@@ -2,28 +2,28 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { motion, useReducedMotion } from "motion/react";
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  BarChart3,
   Boxes,
   Building2,
+  ClipboardList,
+  Factory,
   FileSpreadsheet,
+  GitCompareArrows,
   KeyRound,
   Landmark,
+  Layers,
   Package,
   QrCode,
   Receipt,
   ShieldCheck,
-  ShoppingBag,
   TrendingUp,
   Users,
   Wallet,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AppKey } from "@/types/domain";
-import { CORBEL_EASING } from "@/components/motion/MotionPrimitives";
 
 export interface FolderMiniIcon {
   id: string;
@@ -42,10 +42,15 @@ export const DEFAULT_ICONS: Record<AppKey, FolderMiniIcon[]> = {
     { id: "fin-acc", icon: FileSpreadsheet, label: "Accounting" },
     { id: "fin-tx", icon: Receipt, label: "Transactions" },
   ],
-  sales: [
-    { id: "sls-rev", icon: TrendingUp, label: "Revenue" },
-    { id: "sls-ord", icon: ShoppingBag, label: "Orders" },
-    { id: "sls-rep", icon: BarChart3, label: "Analytics" },
+  production: [
+    { id: "prd-ord", icon: ClipboardList, label: "Orders" },
+    { id: "prd-fab", icon: Layers, label: "Fabrics" },
+    { id: "prd-trk", icon: GitCompareArrows, label: "Tracking" },
+  ],
+  payroll: [
+    { id: "pay-sal", icon: Wallet, label: "Gaji" },
+    { id: "pay-perf", icon: TrendingUp, label: "Performa" },
+    { id: "pay-hist", icon: FileSpreadsheet, label: "Histori" },
   ],
   control: [
     { id: "ctrl-usr", icon: Users, label: "Users" },
@@ -78,7 +83,7 @@ const APP_FOLDER_THEME: Record<
     miniBg: "bg-bento-mint/80 text-emerald-900 dark:text-emerald-100",
     hoverBorder: "hover:border-emerald-400/70",
   },
-  sales: {
+  production: {
     folderTab: "bg-bento-coral/90 border-rose-300/60 dark:border-rose-500/30",
     folderBody: "bg-card hover:bg-bento-coral/20",
     iconBg: "bg-bento-coral text-rose-900 dark:text-rose-100",
@@ -92,12 +97,20 @@ const APP_FOLDER_THEME: Record<
     miniBg: "bg-bento-violet/80 text-violet-900 dark:text-violet-100",
     hoverBorder: "hover:border-violet-400/70",
   },
+  payroll: {
+    folderTab: "bg-sky-200/90 border-sky-300/60 dark:bg-sky-900/60 dark:border-sky-500/30",
+    folderBody: "bg-card hover:bg-sky-500/10",
+    iconBg: "bg-sky-100 text-sky-900 dark:bg-sky-900 dark:text-sky-100",
+    miniBg: "bg-sky-100/80 text-sky-900 dark:bg-sky-900/80 dark:text-sky-100",
+    hoverBorder: "hover:border-sky-400/70",
+  },
 };
 
 const MAIN_APP_ICONS: Record<AppKey, React.ComponentType<{ className?: string }>> = {
   warehouse: Boxes,
   finance: Landmark,
-  sales: ShoppingBag,
+  production: Factory,
+  payroll: Wallet,
   control: ShieldCheck,
 };
 
@@ -116,25 +129,14 @@ export function IconFolder({
   description,
   href,
   icons,
-  index = 0,
 }: IconFolderProps) {
   const [hovered, setHovered] = useState(false);
-  const reduced = useReducedMotion();
   const theme = APP_FOLDER_THEME[appKey] ?? APP_FOLDER_THEME.warehouse;
   const MainIcon = MAIN_APP_ICONS[appKey] ?? Boxes;
   const miniIcons = icons ?? DEFAULT_ICONS[appKey] ?? DEFAULT_ICONS.warehouse;
 
   return (
-    <motion.div
-      initial={reduced ? false : { opacity: 0, y: 14 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{
-        duration: reduced ? 0 : 0.36,
-        delay: reduced ? 0 : index * 0.06,
-        ease: CORBEL_EASING.EXPO,
-      }}
-      className="h-full"
-    >
+    <div className="h-full">
       <Link
         href={href}
         onMouseEnter={() => setHovered(true)}
@@ -159,38 +161,34 @@ export function IconFolder({
               )}
             />
 
-            {/* Fanned-out miniature module cards */}
+            {/* Fanned-out miniature module cards (CSS-only transforms for zero SSR hydration mismatch) */}
             <div className="absolute inset-x-0 top-2 flex items-center justify-center">
               {miniIcons.slice(0, 3).map((item, idx) => {
                 const Mini = item.icon;
-                const offsetX = idx === 0 ? -24 : idx === 1 ? 0 : 24;
-                const rotate = idx === 0 ? -12 : idx === 1 ? 0 : 12;
-                const liftY = hovered ? (idx === 1 ? -18 : -13) : idx === 1 ? -4 : -2;
+                const posClass =
+                  idx === 0
+                    ? hovered
+                      ? "-translate-x-6 -translate-y-3 -rotate-12 scale-100"
+                      : "-translate-x-3 -translate-y-0.5 -rotate-3 scale-90"
+                    : idx === 1
+                    ? hovered
+                      ? "translate-x-0 -translate-y-4 rotate-0 scale-100"
+                      : "translate-x-0 -translate-y-1 rotate-0 scale-90"
+                    : hovered
+                    ? "translate-x-6 -translate-y-3 rotate-12 scale-100"
+                    : "translate-x-3 -translate-y-0.5 rotate-3 scale-90";
                 return (
-                  <motion.div
+                  <div
                     key={item.id}
-                    animate={
-                      reduced
-                        ? undefined
-                        : {
-                            x: hovered ? offsetX : offsetX * 0.45,
-                            y: liftY,
-                            rotate: hovered ? rotate : rotate * 0.35,
-                            scale: hovered ? 1 : 0.9,
-                          }
-                    }
-                    transition={{
-                      duration: 0.24,
-                      ease: CORBEL_EASING.EXPO,
-                    }}
                     title={item.label}
                     className={cn(
-                      "absolute h-10 w-10 rounded-xl border border-border/70 shadow-sm flex items-center justify-center",
-                      theme.miniBg
+                      "absolute h-10 w-10 rounded-xl border border-border/70 shadow-sm flex items-center justify-center transition-transform duration-200 ease-out",
+                      theme.miniBg,
+                      posClass
                     )}
                   >
                     <Mini className="h-4 w-4" />
-                  </motion.div>
+                  </div>
                 );
               })}
             </div>
@@ -199,7 +197,7 @@ export function IconFolder({
             <div
               className={cn(
                 "relative z-10 mt-3 h-[76px] w-full rounded-2xl border border-border/80 bg-card/95 backdrop-blur-sm shadow-surface flex items-center justify-center transition-transform duration-200",
-                hovered && !reduced ? "scale-[1.02]" : ""
+                hovered ? "scale-[1.02]" : ""
               )}
             >
               <div
@@ -227,6 +225,6 @@ export function IconFolder({
           </p>
         </div>
       </Link>
-    </motion.div>
+    </div>
   );
 }

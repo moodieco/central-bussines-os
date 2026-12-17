@@ -1,14 +1,10 @@
-import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { requireUserProfile } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/auth/rbac";
+import { requireAppAccess } from "@/lib/core/context";
 import { AdjustmentsManager } from "@/components/inventory/AdjustmentsManager";
 
 export default async function AdjustmentsPage() {
-  const profile = await requireUserProfile();
-  if (!hasPermission(profile.role, "transactions:read")) {
-    redirect("/");
-  }
+  const ctx = await requireAppAccess("warehouse", "transactions:read");
+  const profile = ctx.profile;
 
   const supabase = await createClient();
   const [{ data: variantsData }, { data: adjData }] = await Promise.all([
@@ -72,7 +68,10 @@ export default async function AdjustmentsPage() {
     <AdjustmentsManager
       variants={variants}
       initialAdjustments={adjustments}
-      canApprove={profile.role === "owner" || profile.role === "admin"}
+      canApprove={
+        ["owner", "super_manager", "super_admin", "admin", "manager_warehouse"].includes(profile.role) ||
+        ctx.permissions.includes("users:manage")
+      }
     />
   );
 }

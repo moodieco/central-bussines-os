@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Archive,
@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  GripVertical,
   Pencil,
   Plus,
   Printer,
@@ -68,6 +69,63 @@ export function ProductsManager({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
+  const [dragProductId, setDragProductId] = useState<string | null>(null);
+  const [dragOverProductId, setDragOverProductId] = useState<string | null>(null);
+  const [holdReadyId, setHoldReadyId] = useState<string | null>(null);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const preDragCollapsedRef = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("cbos-products-order-v1");
+      if (!raw) return;
+      const savedIds = JSON.parse(raw) as string[];
+      if (!Array.isArray(savedIds) || savedIds.length === 0) return;
+      const idxMap = new Map(savedIds.map((id, idx) => [id, idx]));
+      setProducts((prev) =>
+        [...prev].sort((a, b) => {
+          const ia = idxMap.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+          const ib = idxMap.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+          return ia - ib;
+        })
+      );
+    } catch {
+      // ignore localStorage errors
+    }
+  }, []);
+
+  function persistProductOrder(nextList: ProductRow[]) {
+    try {
+      localStorage.setItem("cbos-products-order-v1", JSON.stringify(nextList.map((p) => p.id)));
+    } catch {
+      // ignore
+    }
+  }
+
+  function startHold(productId: string) {
+    if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+    holdTimerRef.current = setTimeout(() => {
+      setHoldReadyId(productId);
+    }, 220);
+  }
+
+  function cancelHold() {
+    if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+  }
+
+  function reorderProducts(fromId: string, toId: string) {
+    if (!fromId || !toId || fromId === toId) return;
+    setProducts((prev) => {
+      const fromIdx = prev.findIndex((p) => p.id === fromId);
+      const toIdx = prev.findIndex((p) => p.id === toId);
+      if (fromIdx < 0 || toIdx < 0) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(fromIdx, 1);
+      copy.splice(toIdx, 0, moved);
+      persistProductOrder(copy);
+      return copy;
+    });
+  }
 
   function toggleCollapse(id: string) {
     setCollapsedIds((prev) => {
@@ -298,13 +356,61 @@ export function ProductsManager({
         <div className="space-y-3">
           {products.map((product) => {
             const isCollapsed = collapsedIds.has(product.id);
+            const isDragging = dragProductId === product.id;
+            const isDropTarget = dragOverProductId === product.id && dragProductId !== product.id;
+            const isHoldReady = holdReadyId === product.id;
             return (
-            <Card key={product.id} className="overflow-hidden">
+            <Card
+              key={product.id}
+              draggable
+              onDragStart={(e) => {
+                preDragCollapsedRef.current = new Set(collapsedIds);
+                setCollapsedIds(new Set(products.map((p) => p.id)));
+                setDragProductId(product.id);
+                e.dataTransfer.effectAllowed = "move";
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (dragOverProductId !== product.id) setDragOverProductId(product.id);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (dragProductId) reorderProducts(dragProductId, product.id);
+                if (preDragCollapsedRef.current) {
+                  setCollapsedIds(preDragCollapsedRef.current);
+                  preDragCollapsedRef.current = null;
+                }
+                setDragProductId(null);
+                setDragOverProductId(null);
+                setHoldReadyId(null);
+              }}
+              onDragEnd={() => {
+                if (preDragCollapsedRef.current) {
+                  setCollapsedIds(preDragCollapsedRef.current);
+                  preDragCollapsedRef.current = null;
+                }
+                setDragProductId(null);
+                setDragOverProductId(null);
+                setHoldReadyId(null);
+              }}
+              className={`overflow-hidden transition-all ${
+                isDropTarget ? "ring-2 ring-primary border-primary" : ""
+              } ${isDragging ? "opacity-60" : ""} ${isHoldReady ? "shadow-md ring-1 ring-primary/40" : ""}`}
+            >
               <div
                 className={`px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-muted/40 ${
                   !isCollapsed ? "border-b border-border/70" : ""
                 }`}
               >
+                <span
+                  onPointerDown={() => startHold(product.id)}
+                  onPointerUp={cancelHold}
+                  onPointerLeave={cancelHold}
+                  title="Tekan & tahan lalu geser untuk mengurutkan produk"
+                  className="cursor-grab active:cursor-grabbing p-1 rounded text-muted-foreground hover:text-foreground shrink-0"
+                >
+                  <GripVertical className="h-4 w-4" />
+                </span>
                 <button
                   type="button"
                   onClick={() => toggleCollapse(product.id)}
@@ -474,14 +580,13 @@ export function ProductsManager({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Kode Produk
+                    Kode Produk (Otomatis)
                   </label>
                   <input
-                    required
-                    placeholder="PROD-001"
+                    placeholder="Otomatis PRD-..."
                     value={productCode}
                     onChange={(e) => setProductCode(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-slate-50"
                   />
                 </div>
                 <div className="sm:col-span-2">
@@ -554,9 +659,8 @@ export function ProductsManager({
                         placeholder="SKU (TS-BLK-L)"
                         value={v.sku}
                         onChange={(e) => {
-                          const next = [...variants];
-                          next[idx].sku = e.target.value;
-                          setVariants(next);
+                          const sku = e.target.value;
+                          setVariants((prev) => prev.map((row, i) => (i === idx ? { ...row, sku } : row)));
                         }}
                         className="col-span-4 rounded border border-slate-300 px-2 py-1.5 text-xs font-mono"
                       />
@@ -565,9 +669,8 @@ export function ProductsManager({
                         placeholder="Warna"
                         value={v.color}
                         onChange={(e) => {
-                          const next = [...variants];
-                          next[idx].color = e.target.value;
-                          setVariants(next);
+                          const color = e.target.value;
+                          setVariants((prev) => prev.map((row, i) => (i === idx ? { ...row, color } : row)));
                         }}
                         className="col-span-3 rounded border border-slate-300 px-2 py-1.5 text-xs"
                       />
@@ -576,9 +679,8 @@ export function ProductsManager({
                         placeholder="Size"
                         value={v.size}
                         onChange={(e) => {
-                          const next = [...variants];
-                          next[idx].size = e.target.value;
-                          setVariants(next);
+                          const size = e.target.value;
+                          setVariants((prev) => prev.map((row, i) => (i === idx ? { ...row, size } : row)));
                         }}
                         className="col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs"
                       />
@@ -588,9 +690,8 @@ export function ProductsManager({
                         placeholder="Min"
                         value={v.min_stock_threshold}
                         onChange={(e) => {
-                          const next = [...variants];
-                          next[idx].min_stock_threshold = Number(e.target.value);
-                          setVariants(next);
+                          const min_stock_threshold = Number(e.target.value);
+                          setVariants((prev) => prev.map((row, i) => (i === idx ? { ...row, min_stock_threshold } : row)));
                         }}
                         className="col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs"
                       />
@@ -707,9 +808,8 @@ export function ProductsManager({
                         placeholder="SKU"
                         value={v.sku}
                         onChange={(e) => {
-                          const next = [...addVariantsList];
-                          next[idx].sku = e.target.value;
-                          setAddVariantsList(next);
+                          const sku = e.target.value;
+                          setAddVariantsList((prev) => prev.map((row, i) => (i === idx ? { ...row, sku } : row)));
                         }}
                         className="col-span-4 rounded border border-slate-300 px-2 py-1.5 text-xs font-mono"
                       />
@@ -718,9 +818,8 @@ export function ProductsManager({
                         placeholder="Warna"
                         value={v.color}
                         onChange={(e) => {
-                          const next = [...addVariantsList];
-                          next[idx].color = e.target.value;
-                          setAddVariantsList(next);
+                          const color = e.target.value;
+                          setAddVariantsList((prev) => prev.map((row, i) => (i === idx ? { ...row, color } : row)));
                         }}
                         className="col-span-3 rounded border border-slate-300 px-2 py-1.5 text-xs"
                       />
@@ -729,9 +828,8 @@ export function ProductsManager({
                         placeholder="Size"
                         value={v.size}
                         onChange={(e) => {
-                          const next = [...addVariantsList];
-                          next[idx].size = e.target.value;
-                          setAddVariantsList(next);
+                          const size = e.target.value;
+                          setAddVariantsList((prev) => prev.map((row, i) => (i === idx ? { ...row, size } : row)));
                         }}
                         className="col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs"
                       />
@@ -741,9 +839,8 @@ export function ProductsManager({
                         placeholder="Min"
                         value={v.min_stock_threshold}
                         onChange={(e) => {
-                          const next = [...addVariantsList];
-                          next[idx].min_stock_threshold = Number(e.target.value);
-                          setAddVariantsList(next);
+                          const min_stock_threshold = Number(e.target.value);
+                          setAddVariantsList((prev) => prev.map((row, i) => (i === idx ? { ...row, min_stock_threshold } : row)));
                         }}
                         className="col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs"
                       />

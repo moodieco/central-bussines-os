@@ -3,12 +3,13 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowUpRight, CheckCircle2, Plus, Send, Trash2 } from "lucide-react";
+import { ConfirmActionDialog } from "@/components/kit/confirm-dialog";
 import type { CachedSkuInfo } from "@/lib/scanner/scan-engine";
 
 interface ManualRow {
   productName: string;
   variantId: string;
-  quantity: number;
+  quantity: string;
 }
 
 interface ManualStockOutFormProps {
@@ -37,11 +38,12 @@ export function ManualStockOutForm({
   );
 
   const [rows, setRows] = useState<ManualRow[]>([
-    { productName: firstProduct, variantId: firstSku, quantity: 1 },
+    { productName: firstProduct, variantId: firstSku, quantity: "" },
   ]);
   const [destination, setDestination] = useState("");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successInfo, setSuccessInfo] = useState<{
     sessionCode: string;
@@ -69,20 +71,22 @@ export function ManualStockOutForm({
   }
 
   function handleAddRow() {
-    const defaultProd = productNames[0] ?? "";
-    const defaultVar = getSkusForProduct(defaultProd)[0]?.id ?? "";
-    setRows((prev) => [
-      ...prev,
-      { productName: defaultProd, variantId: defaultVar, quantity: 1 },
-    ]);
+    setRows((prev) => {
+      const last = prev[prev.length - 1];
+      const targetProd = last?.productName || productNames[0] || "";
+      const targetVar = last?.variantId || getSkusForProduct(targetProd)[0]?.id || "";
+      return [...prev, { productName: targetProd, variantId: targetVar, quantity: "" }];
+    });
   }
 
-  async function handleSubmit(e: React.FormEvent) {
+  function handleRequestSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setSuccessInfo(null);
 
-    const validRows = rows.filter((r) => r.variantId && r.quantity > 0);
+    const validRows = rows
+      .filter((r) => r.variantId && Number(r.quantity) > 0)
+      .map((r) => ({ ...r, qtyNum: Number(r.quantity) }));
     if (validRows.length === 0) {
       setError("Pilih minimal 1 produk & SKU dengan jumlah keluar > 0.");
       return;
@@ -93,7 +97,7 @@ export function ManualStockOutForm({
     for (const r of validRows) {
       sumByVariant.set(
         r.variantId,
-        (sumByVariant.get(r.variantId) ?? 0) + r.quantity
+        (sumByVariant.get(r.variantId) ?? 0) + r.qtyNum
       );
     }
 
@@ -111,6 +115,15 @@ export function ManualStockOutForm({
       }
     }
 
+    setConfirmOpen(true);
+  }
+
+  async function executeSubmit() {
+    setConfirmOpen(false);
+    const validRows = rows
+      .filter((r) => r.variantId && Number(r.quantity) > 0)
+      .map((r) => ({ ...r, qtyNum: Number(r.quantity) }));
+
     setSubmitting(true);
     try {
       const res = await fetch("/api/outbound/manual", {
@@ -121,7 +134,7 @@ export function ManualStockOutForm({
           notes: notes || null,
           items: validRows.map((r) => ({
             variant_id: r.variantId,
-            quantity: r.quantity,
+            quantity: r.qtyNum,
           })),
         }),
       });
@@ -144,7 +157,7 @@ export function ManualStockOutForm({
 
       setDestination("");
       setNotes("");
-      setRows([{ productName: firstProduct, variantId: firstSku, quantity: 1 }]);
+      setRows([{ productName: firstProduct, variantId: firstSku, quantity: "" }]);
       router.refresh();
     } finally {
       setSubmitting(false);
@@ -152,13 +165,13 @@ export function ManualStockOutForm({
   }
 
   const totalItemsQty = rows.reduce(
-    (acc, r) => acc + (Number.isFinite(r.quantity) && r.quantity > 0 ? r.quantity : 0),
+    (acc, r) => acc + (Number.isFinite(Number(r.quantity)) && Number(r.quantity) > 0 ? Number(r.quantity) : 0),
     0
   );
 
   return (
     <form
-      onSubmit={handleSubmit}
+      onSubmit={handleRequestSubmit}
       className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 space-y-5"
     >
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -210,8 +223,9 @@ export function ManualStockOutForm({
           const productSkus = getSkusForProduct(row.productName);
           const selectedVariant = skuCatalog.find((s) => s.id === row.variantId);
           const available = selectedVariant?.available_qty ?? 0;
-          const remaining = available - (row.quantity || 0);
-          const overStock = (row.quantity || 0) > available;
+          const qtyNum = Number(row.quantity || 0);
+          const remaining = available - qtyNum;
+          const overStock = qtyNum > available;
 
           return (
             <div
@@ -228,7 +242,7 @@ export function ManualStockOutForm({
                     required
                     value={row.productName}
                     onChange={(e) => handleProductChange(idx, e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs text-slate-900 dark:text-slate-100"
+                    className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 text-xs text-slate-900 dark:text-slate-100"
                   >
                     {productNames.length === 0 && (
                       <option value="">Tidak ada produk aktif</option>
@@ -242,7 +256,7 @@ export function ManualStockOutForm({
                 </div>
 
                 {/* 2. Pilih SKU */}
-                <div className="sm:col-span-5">
+                <div className={rows.length > 1 ? "sm:col-span-5" : "sm:col-span-6"}>
                   <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
                     SKU / Varian
                   </label>
@@ -257,7 +271,7 @@ export function ManualStockOutForm({
                         )
                       );
                     }}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+                    className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 text-xs font-mono text-slate-900 dark:text-slate-100"
                   >
                     {productSkus.map((v) => (
                       <option key={v.id} value={v.id}>
@@ -276,34 +290,35 @@ export function ManualStockOutForm({
                     type="number"
                     min={1}
                     required
+                    placeholder="Qty"
                     value={row.quantity}
                     onChange={(e) => {
-                      const val = Number(e.target.value);
+                      const val = e.target.value;
                       setRows((prev) =>
                         prev.map((r, i) =>
                           i === idx ? { ...r, quantity: val } : r
                         )
                       );
                     }}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs text-slate-900 dark:text-slate-100"
+                    className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 text-xs text-slate-900 dark:text-slate-100"
                   />
                 </div>
 
                 {/* Remove button */}
-                <div className="sm:col-span-1 flex justify-end">
-                  {rows.length > 1 && (
+                {rows.length > 1 && (
+                  <div className="sm:col-span-1 flex justify-end">
                     <button
                       type="button"
                       onClick={() =>
                         setRows((prev) => prev.filter((_, i) => i !== idx))
                       }
                       aria-label="Hapus baris"
-                      className="p-2 text-red-500 hover:text-red-700 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40"
+                      className="h-9 w-9 inline-flex items-center justify-center text-red-500 hover:text-red-700 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
 
               {selectedVariant && (
@@ -370,12 +385,22 @@ export function ManualStockOutForm({
         <button
           type="submit"
           disabled={submitting || skuCatalog.length === 0}
-          className="inline-flex items-center gap-2 rounded-lg bg-slate-900 dark:bg-indigo-600 text-white px-5 py-2.5 text-sm font-medium hover:bg-slate-800 dark:hover:bg-indigo-500 disabled:opacity-50 transition-colors"
+          className="inline-flex items-center gap-2 rounded-lg bg-slate-900 dark:bg-indigo-600 text-white px-5 py-2.5 text-sm font-medium hover:bg-indigo-700 disabled:opacity-50 transition-colors"
         >
           <Send className="h-4 w-4" />
           {submitting ? "Memproses..." : "Kirim / Selesai"}
         </button>
       </div>
+
+      <ConfirmActionDialog
+        open={confirmOpen}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={executeSubmit}
+        loading={submitting}
+        title="Konfirmasi Stock Out?"
+        description={`Keluarkan total ${totalItemsQty.toLocaleString("id-ID")} pcs (${rows.filter((r) => r.variantId && Number(r.quantity) > 0).length} baris SKU) dari stok gudang?`}
+        confirmLabel="Ya, Keluarkan Stok"
+      />
     </form>
   );
 }

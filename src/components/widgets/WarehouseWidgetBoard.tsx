@@ -55,6 +55,14 @@ export interface WarehouseWidgetData {
   outboundByCategory: Array<{ category: string; units: number }>;
   topMovingProducts: Array<{ sku: string; name: string; outQty: number }>;
   slowMovingProducts: Array<{ sku: string; name: string; qty: number }>;
+  topCmtProducts?: Array<{
+    label: string;
+    qty: number;
+    orderCount?: number;
+    orderedQty?: number;
+    receivedQty?: number;
+    remainingQty?: number;
+  }>;
   lowStockItems: Array<{
     sku: string;
     product_name: string;
@@ -318,15 +326,28 @@ export const WAREHOUSE_WIDGET_DEFINITIONS: WidgetDefinition[] = [
   {
     id: "wh_pending_ops",
     appKey: "warehouse",
-    title: "Pending Operations",
+    title: "Pending Adjustments",
     category: "Operational",
-    description: "Adjustment menunggu approval & batch Finishing aktif",
+    description: "Pengajuan stock adjustment yang menunggu persetujuan",
     defaultW: 4,
     defaultH: 2,
     minW: 2,
     minH: 2,
     defaultPreset: "medium",
     sizePresets: WIDE_KPI_SIZE_PRESETS,
+  },
+  {
+    id: "wh_top_cmt_products",
+    appKey: "warehouse",
+    title: "Top Products at CMT",
+    category: "Analitik",
+    description: "Distribusi produk yang sedang dikerjakan di vendor CMT",
+    defaultW: 8,
+    defaultH: 4,
+    minW: 6,
+    minH: 3,
+    defaultPreset: "large",
+    sizePresets: CHART_SIZE_PRESETS,
   },
 ];
 
@@ -417,8 +438,28 @@ export function WarehouseWidgetBoard({
                   </span>
                 </div>
                 {preset === "large" && dailyOutSeries.length >= 2 && (
-                  <div className="pt-1">
-                    <BentoSparkline values={dailyOutSeries} height={38} />
+                  <div className="pt-2 space-y-2">
+                    <BentoBarChart
+                      data={data.dailyMovement.slice(-7).map((d) => ({
+                        label: d.date.slice(5),
+                        value: d.inQty + d.outQty,
+                      }))}
+                      heightClass="h-28"
+                    />
+                    <div className="grid grid-cols-3 gap-2 text-[10px] text-center bg-muted/40 rounded-xl p-2">
+                      <div>
+                        <span className="text-muted-foreground block">Ready</span>
+                        <strong className="text-emerald-600">{Math.max(0, data.activeSkuCount - data.outOfStockCount)}</strong>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground block">Low Stock</span>
+                        <strong className="text-amber-600">{data.lowStockCount}</strong>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground block">Out</span>
+                        <strong className="text-rose-600">{data.outOfStockCount}</strong>
+                      </div>
+                    </div>
                   </div>
                 )}
                 <p className="text-[11px] text-muted-foreground">
@@ -967,29 +1008,66 @@ export function WarehouseWidgetBoard({
           case "wh_pending_ops":
             return (
               <div className="flex flex-col justify-between h-full gap-2">
-                <p className="text-xs font-semibold text-foreground">Pending Operations</p>
-                <div className="grid grid-cols-2 gap-2.5 text-xs">
-                  <Link
-                    href="/inventory/adjustments"
-                    className="rounded-xl bg-muted/50 px-3 py-2.5 hover:bg-accent/60 transition-colors"
-                  >
-                    <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                      <SlidersHorizontal className="h-3 w-3" /> Adjustment
-                    </span>
-                    <span className="text-lg font-bold tabular-nums">{data.pendingAdjustments}</span>
-                  </Link>
-                  <Link
-                    href="/finishing"
-                    className="rounded-xl bg-muted/50 px-3 py-2.5 hover:bg-accent/60 transition-colors"
-                  >
-                    <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                      <CheckSquare className="h-3 w-3" /> Finishing
-                    </span>
-                    <span className="text-lg font-bold tabular-nums">{data.pendingFinishing}</span>
-                  </Link>
-                </div>
+                <p className="text-xs font-semibold text-foreground">Pending Adjustments</p>
+                <Link
+                  href="/inventory/adjustments"
+                  className="rounded-xl bg-muted/50 px-3 py-3 hover:bg-accent/60 transition-colors flex items-center justify-between"
+                >
+                  <span className="text-xs text-muted-foreground flex items-center gap-1.5">
+                    <SlidersHorizontal className="h-3.5 w-3.5" /> Stock Adjustment
+                  </span>
+                  <span className="text-lg font-bold tabular-nums">{data.pendingAdjustments}</span>
+                </Link>
               </div>
             );
+
+          case "wh_top_cmt_products": {
+            const cmtRows = data.topCmtProducts ?? [];
+            const totalOrders = cmtRows.reduce((s, r) => s + Number(r.orderCount ?? 1), 0);
+            const totalOrdered = cmtRows.reduce((s, r) => s + Number(r.orderedQty ?? r.qty), 0);
+            const totalReceived = cmtRows.reduce((s, r) => s + Number(r.receivedQty ?? 0), 0);
+            const totalPending = cmtRows.reduce((s, r) => s + Number(r.remainingQty ?? r.qty), 0);
+            return (
+              <div className="space-y-3 h-full flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-foreground">Top Products di Vendor Jahit (CMT)</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {totalOrders} pesanan · Total {formatNumber(totalOrdered)} pcs · Diterima{" "}
+                      <span className="text-emerald-600 font-semibold">{formatNumber(totalReceived)}</span> vs{" "}
+                      <span className="text-amber-600 font-semibold">{formatNumber(totalPending)}</span> belum diterima
+                    </p>
+                  </div>
+                  <Badge variant="outline" className="text-[10px] shrink-0">
+                    Ratio Chart
+                  </Badge>
+                </div>
+                {cmtRows.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-6 text-center">
+                    Belum ada produk aktif di vendor CMT.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {totalOrdered > 0 && (
+                      <BentoSegmentedBar
+                        segments={[
+                          { label: `Diterima Warehouse (${formatNumber(totalReceived)})`, value: totalReceived, colorClass: "bg-emerald-500" },
+                          { label: `Belum Diterima / CMT (${formatNumber(totalPending)})`, value: totalPending, colorClass: "bg-amber-500" },
+                        ]}
+                      />
+                    )}
+                    <BentoDonutChart
+                      segments={cmtRows.slice(0, 5).map((r) => ({
+                        label: `${r.label} (${r.orderCount ?? 1} PO · ${formatNumber(r.receivedQty ?? 0)}/${formatNumber(r.orderedQty ?? r.qty)})`,
+                        value: r.remainingQty ?? r.qty,
+                      }))}
+                      centerLabel="Di Vendor"
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          }
 
           default:
             return null;

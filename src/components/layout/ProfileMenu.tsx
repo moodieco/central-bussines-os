@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   Check,
@@ -21,13 +22,26 @@ import { CORBEL_EASING } from "@/components/motion/MotionPrimitives";
 export function ProfileMenu({
   profile,
   email,
+  activeApp = "warehouse",
   onLogout,
 }: {
   profile: UserProfile;
   email: string | null;
+  activeApp?: string;
   onLogout: () => void;
 }) {
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const resolvedApp =
+    pathname.startsWith("/finance")
+      ? "finance"
+      : pathname.startsWith("/payroll")
+      ? "payroll"
+      : pathname.startsWith("/production")
+      ? "production"
+      : pathname.startsWith("/control")
+      ? "control"
+      : activeApp;
   const containerRef = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
   const { palette, language, setLanguage, t } = usePreferences();
@@ -120,7 +134,7 @@ export function ProfileMenu({
 
             {/* Settings link */}
             <Link
-              href="/settings"
+              href={`/settings?app=${encodeURIComponent(resolvedApp)}`}
               role="menuitem"
               onClick={() => setOpen(false)}
               className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-foreground hover:bg-muted transition-colors"
@@ -141,7 +155,7 @@ export function ProfileMenu({
             </Link>
 
             <Link
-              href="/settings?tab=appearance"
+              href={`/settings?tab=appearance&app=${encodeURIComponent(resolvedApp)}`}
               role="menuitem"
               onClick={() => setOpen(false)}
               className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-foreground hover:bg-muted transition-colors"

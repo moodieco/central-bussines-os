@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getUserPlatformContext } from "@/lib/core/context";
 import { recordAuditLog } from "@/lib/core/audit";
+import { adjustFinanceAccountBalance, recordLinkedFinanceTransaction } from "@/lib/finance/accounts";
 
 const createInvoiceSchema = z.object({
   customer_name: z.string().trim().min(2).max(120),
@@ -15,7 +16,7 @@ const createInvoiceSchema = z.object({
 
 const paymentSchema = z.object({
   receivable_id: z.string().uuid(),
-  account_id: z.string().uuid().optional().nullable(),
+  account_id: z.string().uuid(),
   payment_date: z.string().min(8),
   amount: z.coerce.number().positive(),
   payment_method: z.string().trim().min(2).default("bank_transfer"),
@@ -58,6 +59,7 @@ export async function POST(request: Request) {
   const { data, error } = await admin
     .from("accounts_receivable")
     .insert({
+      organization_id: ctx.profile.organization_id ?? null,
       invoice_code: code,
       customer_name: parsed.data.customer_name,
       customer_contact: parsed.data.customer_contact ?? null,
@@ -96,7 +98,7 @@ export async function PATCH(request: Request) {
   const body = await request.json().catch(() => null);
   const parsed = paymentSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Data pembayaran tidak valid" }, { status: 400 });
+    return NextResponse.json({ error: "Data pembayaran tidak valid (akun kas/bank wajib dipilih)" }, { status: 400 });
   }
 
   const admin = createAdminClient();
@@ -118,16 +120,29 @@ export async function PATCH(request: Request) {
     );
   }
 
-  await admin.from("ar_payments").insert({
-    receivable_id: inv.id,
-    account_id: parsed.data.account_id ?? null,
-    payment_date: parsed.data.payment_date,
-    amount: parsed.data.amount,
-    payment_method: parsed.data.payment_method,
-    reference_no: parsed.data.reference_no ?? null,
-    notes: parsed.data.notes ?? null,
-    created_by: ctx.profile.id,
+  const balRes = await adjustFinanceAccountBalance({
+    admin,
+    accountId: parsed.data.account_id,
+    delta: parsed.data.amount,
   });
+  if (!balRes.ok) {
+    return NextResponse.json({ error: balRes.error }, { status: 400 });
+  }
+
+  const { data: paymentRow } = await admin
+    .from("ar_payments")
+    .insert({
+      receivable_id: inv.id,
+      account_id: parsed.data.account_id,
+      payment_date: parsed.data.payment_date,
+      amount: parsed.data.amount,
+      payment_method: parsed.data.payment_method,
+      reference_no: parsed.data.reference_no ?? null,
+      notes: parsed.data.notes ?? null,
+      created_by: ctx.profile.id,
+    })
+    .select("id")
+    .single();
 
   const newPaid = Number(inv.paid_amount) + parsed.data.amount;
   const newStatus = newPaid >= Number(inv.total_amount) - 0.01 ? "paid" : "partial";
@@ -141,22 +156,22 @@ export async function PATCH(request: Request) {
     })
     .eq("id", inv.id);
 
-  if (parsed.data.account_id) {
-    const { data: acc } = await admin
-      .from("finance_accounts")
-      .select("id, current_balance")
-      .eq("id", parsed.data.account_id)
-      .single();
-    if (acc) {
-      await admin
-        .from("finance_accounts")
-        .update({
-          current_balance: Number(acc.current_balance) + parsed.data.amount,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", acc.id);
-    }
-  }
+  // Record every AR receipt inside Finance Transactions
+  await recordLinkedFinanceTransaction({
+    admin,
+    organizationId: ctx.profile.organization_id,
+    transactionCode: `AR-${inv.invoice_code}-${Date.now().toString().slice(-4)}`,
+    idempotencyKey: paymentRow?.id ? `ar-pay-${paymentRow.id}` : undefined,
+    type: "customer_receipt",
+    accountId: parsed.data.account_id,
+    category: "Accounts Receivable",
+    amount: parsed.data.amount,
+    transactionDate: parsed.data.payment_date,
+    counterpartyName: inv.customer_name,
+    description: `Pelunasan AR ${inv.invoice_code}${parsed.data.reference_no ? ` · Ref: ${parsed.data.reference_no}` : ""}${inv.notes ? ` (${inv.notes})` : ""}`,
+    attachmentName: parsed.data.reference_no ?? `ar_receivable:${inv.id}`,
+    userId: ctx.profile.id,
+  });
 
   await recordAuditLog({
     userId: ctx.profile.id,

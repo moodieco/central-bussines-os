@@ -1,9 +1,9 @@
 import { cache } from "react";
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { getUserProfileState } from "@/lib/auth/session";
 import { getRolePermissions } from "@/lib/auth/rbac";
-import { DEFAULT_PLATFORM_APPS } from "@/lib/core/apps";
+import { CANONICAL_APP_ORDER, DEFAULT_PLATFORM_APPS } from "@/lib/core/apps";
 import type {
   AppKey,
   Permission,
@@ -12,10 +12,25 @@ import type {
   UserRole,
 } from "@/types/domain";
 
+function sortAppsCanonical(apps: PlatformApp[]): PlatformApp[] {
+  const orderMap = new Map<AppKey, number>(
+    CANONICAL_APP_ORDER.map((k, idx) => [k, idx])
+  );
+  return [...apps].sort(
+    (a, b) => (orderMap.get(a.key) ?? 99) - (orderMap.get(b.key) ?? 99)
+  );
+}
+
 function getLegacyAccessibleAppKeys(role: UserRole): AppKey[] {
-  if (role === "owner") return ["warehouse", "finance", "control", "sales"];
-  if (role === "admin") return ["warehouse", "control", "sales"];
-  if (role === "host_live") return ["sales"];
+  if (role === "owner" || role === "super_manager" || role === "super_admin") {
+    return ["control", "finance", "payroll", "production", "warehouse"];
+  }
+  if (role === "admin") return ["control", "finance", "payroll", "production", "warehouse"];
+  if (role === "finance") return ["finance", "payroll"];
+  if (role === "manager_warehouse" || role === "staff_warehouse") return ["warehouse"];
+  if (role === "manager_production" || role === "staff_production") return ["production"];
+  if (role === "manager" || role === "supervisor") return ["payroll", "production", "warehouse"];
+  if (role === "host_live") return ["warehouse"];
   return ["warehouse"];
 }
 
@@ -30,22 +45,28 @@ export const getUserPlatformContext = cache(
     const legacyApps = getLegacyAccessibleAppKeys(profile.role);
 
     try {
-      const supabase = await createClient();
-      const [appsRes, accessRes, userRolesRes] = await Promise.all([
-        supabase
+      // Auth is already verified above; read RBAC tables with service-role client
+      // filtered by profile.id so individual overrides/roles are never hidden by RLS drift.
+      const admin = createAdminClient();
+      const [appsRes, accessRes, userRolesRes, overridesRes] = await Promise.all([
+        admin
           .from("platform_apps")
           .select("key, name, description, base_path, icon, color, is_enabled, sort_order")
           .eq("is_enabled", true)
           .order("sort_order", { ascending: true }),
-        supabase
+        admin
           .from("user_app_access")
           .select("app_key, has_access")
           .eq("user_id", profile.id),
-        supabase
+        admin
           .from("user_roles")
           .select(
-            "role_id, roles ( code, name, is_active, role_permissions ( permission, can_approve ) )"
+            "role_id, roles ( code, name, is_active, is_system, role_permissions ( permission, can_approve ) )"
           )
+          .eq("user_id", profile.id),
+        admin
+          .from("user_permission_overrides")
+          .select("permission, effect")
           .eq("user_id", profile.id),
       ]);
 
@@ -96,10 +117,35 @@ export const getUserPlatformContext = cache(
         const rPerms = Array.isArray(roleObj.role_permissions)
           ? roleObj.role_permissions
           : [];
-        for (const rp of rPerms) {
-          permSet.add(rp.permission as Permission);
-          if (rp.can_approve) {
-            approvalSet.add(rp.permission as Permission);
+        if (rPerms.length === 0) {
+          // Preserve built-in role defaults when DB role_permissions has not been customized yet
+          for (const fallbackPerm of getRolePermissions(roleObj.code as UserRole)) {
+            permSet.add(fallbackPerm);
+          }
+        } else {
+          for (const rp of rPerms) {
+            permSet.add(rp.permission as Permission);
+            if (rp.can_approve) {
+              approvalSet.add(rp.permission as Permission);
+            }
+          }
+        }
+      }
+
+      if (hasDbRoles && permSet.size === 0 && legacyPerms.length > 0) {
+        for (const p of legacyPerms) {
+          permSet.add(p);
+        }
+      }
+
+      // Apply individual user permission overrides (Role = base, Admin can customize per user)
+      if (!overridesRes.error && Array.isArray(overridesRes.data)) {
+        for (const ov of overridesRes.data) {
+          if (ov.effect === "ALLOW") {
+            permSet.add(ov.permission as Permission);
+          } else if (ov.effect === "DENY" && profile.role !== "owner") {
+            permSet.delete(ov.permission as Permission);
+            approvalSet.delete(ov.permission as Permission);
           }
         }
       }
@@ -107,10 +153,11 @@ export const getUserPlatformContext = cache(
       return {
         profile,
         email,
-        accessibleApps:
+        accessibleApps: sortAppsCanonical(
           accessibleApps.length > 0
             ? accessibleApps
-            : DEFAULT_PLATFORM_APPS.filter((a) => legacyApps.includes(a.key)),
+            : DEFAULT_PLATFORM_APPS.filter((a) => legacyApps.includes(a.key))
+        ),
         permissions: Array.from(permSet),
         approvalPermissions: Array.from(approvalSet),
         roleCodes: Array.from(roleCodes),
@@ -145,10 +192,15 @@ export async function requireAppAccess(
   }
   const hasApp = ctx.accessibleApps.some((a) => a.key === appKey);
   if (!hasApp) {
-    redirect("/");
+    const appBase = appKey === "warehouse" ? "/" : `/${appKey}`;
+    const fallbackApp = ctx.accessibleApps.find((a) => a.base_path !== appBase);
+    redirect(fallbackApp ? fallbackApp.base_path : "/apps");
   }
   if (requiredPermission && !ctx.permissions.includes(requiredPermission)) {
-    redirect(appKey === "warehouse" ? "/" : `/${appKey}`);
+    // Avoid infinite self-redirect loops when requiredPermission belongs to app overview itself
+    const appBase = appKey === "warehouse" ? "/" : `/${appKey}`;
+    const fallbackApp = ctx.accessibleApps.find((a) => a.base_path !== appBase);
+    redirect(fallbackApp ? fallbackApp.base_path : "/apps");
   }
   return ctx;
 }

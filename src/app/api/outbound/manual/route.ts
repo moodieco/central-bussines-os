@@ -1,12 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getCurrentUserProfile } from "@/lib/auth/session";
 import { getUserPlatformContext } from "@/lib/core/context";
-import { hasPermission } from "@/lib/auth/rbac";
 import { consumeInventoryBatches } from "@/lib/finance/costing";
 
 const manualStockOutSchema = z.object({
+  idempotency_key: z.string().trim().max(120).optional().nullable(),
   destination: z.string().trim().max(150).optional().nullable(),
   notes: z.string().trim().max(500).optional().nullable(),
   movement_category: z
@@ -29,20 +28,18 @@ function generateCode(prefix: string): string {
 }
 
 export async function POST(request: Request) {
-  const profile = await getCurrentUserProfile();
-  if (!profile || !profile.is_active) {
+  const [ctx, rawBody] = await Promise.all([
+    getUserPlatformContext(),
+    request.json().catch(() => null),
+  ]);
+  if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const ctx = await getUserPlatformContext();
-  const canScan = ctx
-    ? ctx.permissions.includes("outbound:scan")
-    : hasPermission(profile.role, "outbound:scan");
-  if (!canScan) {
+  if (!ctx.permissions.includes("outbound:scan")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const body = await request.json().catch(() => null);
-  const parsed = manualStockOutSchema.safeParse(body);
+  const parsed = manualStockOutSchema.safeParse(rawBody);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Data Stock Out tidak valid", details: parsed.error.flatten() },
@@ -50,7 +47,7 @@ export async function POST(request: Request) {
     );
   }
 
-  // Merge duplicate variant_id rows into summed quantities
+  const profile = ctx.profile;
   const qtyByVariant = new Map<string, number>();
   for (const item of parsed.data.items) {
     qtyByVariant.set(
@@ -62,7 +59,6 @@ export async function POST(request: Request) {
   const variantIds = Array.from(qtyByVariant.keys());
   const admin = createAdminClient();
 
-  // Fetch variants + current balances
   const { data: variants, error: varError } = await admin
     .from("product_variants")
     .select("id, sku, is_active, inventory_balances ( available_qty )")
@@ -89,7 +85,6 @@ export async function POST(request: Request) {
     })
   );
 
-  // Validate all SKUs exist, active, and have sufficient stock
   let totalOutQty = 0;
   for (const [variantId, qty] of qtyByVariant.entries()) {
     const info = variantMap.get(variantId);
@@ -113,7 +108,6 @@ export async function POST(request: Request) {
   const sessionCode = generateCode("OUT-MAN");
   const nowIso = new Date().toISOString();
 
-  // Create completed outbound session for traceability
   const { data: session, error: sessError } = await admin
     .from("outbound_sessions")
     .insert({
@@ -135,42 +129,50 @@ export async function POST(request: Request) {
     );
   }
 
-  // Deduct balances & insert immutable stock_movements
+  // Parallel atomic balance deductions across distinct variants (much faster than sequential awaits)
+  const entries = Array.from(qtyByVariant.entries());
+  const adjustOutcomes = await Promise.all(
+    entries.map(async ([variantId, qty]) => {
+      const info = variantMap.get(variantId)!;
+      const { data: adjRes, error: balErr } = await admin.rpc("adjust_inventory_atomic", {
+        p_variant_id: variantId,
+        p_delta: -qty,
+      });
+      return { variantId, qty, info, adjRes, balErr };
+    })
+  );
+
+  const failedAdj = adjustOutcomes.find((o) => o.balErr);
+  if (failedAdj) {
+    // Best-effort compensate any already-succeeded deductions in this batch
+    await Promise.all(
+      adjustOutcomes
+        .filter((o) => !o.balErr)
+        .map((o) =>
+          admin.rpc("adjust_inventory_atomic", {
+            p_variant_id: o.variantId,
+            p_delta: o.qty,
+          })
+        )
+    );
+    return NextResponse.json(
+      { error: `Gagal memperbarui stok ${failedAdj.info.sku}: ${failedAdj.balErr?.message}` },
+      { status: 409 }
+    );
+  }
+
   const results: { sku: string; qty: number; stock_after: number }[] = [];
+  const movementRows: Array<Record<string, unknown>> = [];
 
-  for (const [variantId, qty] of qtyByVariant.entries()) {
-    const info = variantMap.get(variantId)!;
-
-    const { data: adjRes, error: balErr } = await admin.rpc("adjust_inventory_atomic", {
-      p_variant_id: variantId,
-      p_delta: -qty,
-    });
-
-    if (balErr) {
-      return NextResponse.json(
-        { error: `Gagal memperbarui stok ${info.sku}: ${balErr.message}` },
-        { status: 409 }
-      );
-    }
-
-    const stockBefore = Number(adjRes?.stock_before ?? info.available_qty);
-    const stockAfter = Number(adjRes?.stock_after ?? stockBefore - qty);
-
-    await consumeInventoryBatches({
-      variantId,
-      qtyOut: qty,
-      method: "FIFO",
-      movementReference: sessionCode,
-      userId: profile.id,
-    });
-
-    const movCode = generateCode("MOV");
-    const { error: movErr } = await admin.from("stock_movements").insert({
-      movement_code: movCode,
-      variant_id: variantId,
+  for (const o of adjustOutcomes) {
+    const stockBefore = Number(o.adjRes?.stock_before ?? o.info.available_qty);
+    const stockAfter = Number(o.adjRes?.stock_after ?? stockBefore - o.qty);
+    movementRows.push({
+      movement_code: generateCode("MOV"),
+      variant_id: o.variantId,
       type: "OUT",
       movement_category: parsed.data.movement_category,
-      quantity_delta: -qty,
+      quantity_delta: -o.qty,
       stock_before: stockBefore,
       stock_after: stockAfter,
       reference_type: "outbound_manual",
@@ -179,15 +181,28 @@ export async function POST(request: Request) {
       user_id: profile.id,
       notes: parsed.data.notes || parsed.data.destination || "Stock Out Manual",
     });
+    results.push({ sku: o.info.sku, qty: o.qty, stock_after: stockAfter });
+  }
 
-    if (movErr) {
-      return NextResponse.json(
-        { error: `Gagal mencatat mutasi ${info.sku}: ${movErr.message}` },
-        { status: 500 }
-      );
-    }
+  // Single batch insert for stock_movements + parallel FIFO batch consumption
+  const [movRes] = await Promise.all([
+    admin.from("stock_movements").insert(movementRows),
+    ...entries.map(([variantId, qty]) =>
+      consumeInventoryBatches({
+        variantId,
+        qtyOut: qty,
+        method: "FIFO",
+        movementReference: sessionCode,
+        userId: profile.id,
+      })
+    ),
+  ]);
 
-    results.push({ sku: info.sku, qty, stock_after: stockAfter });
+  if (movRes.error) {
+    return NextResponse.json(
+      { error: `Gagal mencatat mutasi stok: ${movRes.error.message}` },
+      { status: 500 }
+    );
   }
 
   return NextResponse.json(

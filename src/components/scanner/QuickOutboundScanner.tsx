@@ -13,10 +13,9 @@ import {
   RefreshCw,
   RotateCcw,
   Square,
-  Wifi,
-  WifiOff,
   XCircle,
 } from "lucide-react";
+import { ConfirmActionDialog } from "@/components/kit/confirm-dialog";
 import { playScanFeedback, unlockScanFeedback } from "@/lib/scanner/audio";
 import {
   FrameDeduplicator,
@@ -64,7 +63,7 @@ export function QuickOutboundScanner({
   const [manualSku, setManualSku] = useState("");
   const [flash, setFlash] = useState<FlashBanner | null>(null);
   const [queue, setQueue] = useState<QueuedScanEvent[]>([]);
-  const [isOnline, setIsOnline] = useState(true);
+  const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
   const [undoTarget, setUndoTarget] = useState<{
     sku: string;
     product_name: string;
@@ -84,19 +83,8 @@ export function QuickOutboundScanner({
     return map;
   }, [skuCatalog]);
 
-  // Load persisted queue & monitor online status
   useEffect(() => {
     setQueue(loadScanQueue());
-    setIsOnline(navigator.onLine);
-
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
-    window.addEventListener("online", onOnline);
-    window.addEventListener("offline", onOffline);
-    return () => {
-      window.removeEventListener("online", onOnline);
-      window.removeEventListener("offline", onOffline);
-    };
   }, []);
 
   // Persist queue whenever it changes
@@ -453,23 +441,11 @@ export function QuickOutboundScanner({
         </Link>
       </div>
 
-      {/* Connection & Sync Bar */}
+      {/* Sync Status Bar */}
       <div className="flex items-center justify-between rounded-xl bg-white border border-slate-200 px-4 py-2.5 text-xs">
         <div className="flex items-center gap-2">
-          {isOnline ? (
-            <span className="inline-flex items-center gap-1.5 text-emerald-700 font-medium">
-              <Wifi className="h-3.5 w-3.5" />
-              Connected
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 text-amber-700 font-medium">
-              <WifiOff className="h-3.5 w-3.5" />
-              Offline Queue
-            </span>
-          )}
-          <span className="text-slate-400">·</span>
-          <span className="text-slate-600">
-            {pendingCount > 0 ? `${pendingCount} Pending Sync` : "All Synced"}
+          <span className="text-slate-600 font-medium">
+            {pendingCount > 0 ? `${pendingCount} Sedang Dikirim ke Server` : "Siap Scan (Tersinkronisasi)"}
           </span>
           {rejectedCount > 0 && (
             <>
@@ -544,7 +520,7 @@ export function QuickOutboundScanner({
               )}
             </div>
             <button
-              onClick={handleCloseSession}
+              onClick={() => setConfirmCloseOpen(true)}
               disabled={closingSession}
               className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 px-3 py-2 text-xs font-medium"
             >
@@ -746,6 +722,18 @@ export function QuickOutboundScanner({
           )}
         </>
       )}
+      <ConfirmActionDialog
+        open={confirmCloseOpen}
+        onCancel={() => setConfirmCloseOpen(false)}
+        onConfirm={() => {
+          setConfirmCloseOpen(false);
+          handleCloseSession();
+        }}
+        loading={closingSession}
+        title="Tutup Sesi Stock Out?"
+        description={`Tutup sesi ${session?.session_code ?? ""} dan sinkronkan seluruh scan tersisa?`}
+        confirmLabel="Ya, Tutup Sesi"
+      />
     </div>
   );
 }

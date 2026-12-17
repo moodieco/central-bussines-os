@@ -15,10 +15,9 @@ export default async function ControlOverviewPage() {
   const ctx = await requireAppAccess("control");
   const admin = createAdminClient();
 
-  const [usersRes, rolesRes, branchesRes, appsRes, logsRes, layoutRes] = await Promise.all([
+  const [usersRes, rolesRes, appsRes, logsRes, layoutRes] = await Promise.all([
     admin.from("profiles").select("id, role, is_active, created_at"),
     admin.from("roles").select("id"),
-    admin.from("branches").select("id"),
     admin.from("platform_apps").select("key, name, is_enabled"),
     admin
       .from("audit_logs")
@@ -77,7 +76,7 @@ export default async function ControlOverviewPage() {
     ? [
         { key: "warehouse", name: "Warehouse OS", is_enabled: true },
         { key: "finance", name: "Finance OS", is_enabled: true },
-        { key: "sales", name: "Sales OS", is_enabled: true },
+        { key: "production", name: "Production OS", is_enabled: true },
         { key: "control", name: "Central Control", is_enabled: true },
       ]
     : (appsRes.data ?? []).map((a) => ({
@@ -91,8 +90,8 @@ export default async function ControlOverviewPage() {
     activeUsers,
     inactiveUsers,
     newUsers30d,
-    totalRoles: rolesRes.error ? 5 : rolesRes.data?.length ?? 0,
-    totalBranches: branchesRes.error ? 1 : branchesRes.data?.length ?? 0,
+    totalRoles: rolesRes.error ? 10 : rolesRes.data?.length ?? 0,
+    totalBranches: 0,
     activeApps: appsList.filter((a) => a.is_enabled).length,
     appsList,
     systemActivityByEntity: Array.from(entityCounts.entries())

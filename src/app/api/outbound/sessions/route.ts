@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
-import { getCurrentUserProfile } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/auth/rbac";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { getUserPlatformContext } from "@/lib/core/context";
 
 const createSessionSchema = z.object({
   destination: z.string().trim().max(150).optional().nullable(),
@@ -15,16 +14,16 @@ function generateSessionCode(): string {
 }
 
 export async function GET() {
-  const profile = await getCurrentUserProfile();
-  if (!profile || !profile.is_active) {
+  const ctx = await getUserPlatformContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!hasPermission(profile.role, "outbound:scan")) {
+  if (!ctx.permissions.includes("outbound:scan")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const supabase = await createClient();
-  const { data, error } = await supabase
+  const admin = createAdminClient();
+  const { data, error } = await admin
     .from("outbound_sessions")
     .select("*, profiles ( full_name )")
     .order("started_at", { ascending: false })
@@ -38,11 +37,11 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const profile = await getCurrentUserProfile();
-  if (!profile || !profile.is_active) {
+  const ctx = await getUserPlatformContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!hasPermission(profile.role, "outbound:scan")) {
+  if (!ctx.permissions.includes("outbound:scan")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -52,12 +51,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Payload tidak valid" }, { status: 400 });
   }
 
-  const supabase = await createClient();
-  const { data, error } = await supabase
+  const admin = createAdminClient();
+  const { data, error } = await admin
     .from("outbound_sessions")
     .insert({
       session_code: generateSessionCode(),
-      user_id: profile.id,
+      user_id: ctx.profile.id,
       destination: parsed.data.destination || null,
       status: "active",
     })

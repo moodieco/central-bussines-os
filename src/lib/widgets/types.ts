@@ -73,7 +73,7 @@ export const KPI_SIZE_PRESETS: WidgetSizePreset[] = [
   {
     id: "small",
     label: "Small",
-    caption: "Ikon & angka utama",
+    caption: "Kompak 2×2 · Ikon & angka utama",
     w: 2,
     h: 2,
     previewKind: "kpi",
@@ -81,7 +81,7 @@ export const KPI_SIZE_PRESETS: WidgetSizePreset[] = [
   {
     id: "medium",
     label: "Medium",
-    caption: "Angka & info pendukung",
+    caption: "Sedang 4×2 · Angka, rasio & tren",
     w: 4,
     h: 2,
     previewKind: "kpi-detail",
@@ -89,18 +89,26 @@ export const KPI_SIZE_PRESETS: WidgetSizePreset[] = [
   {
     id: "large",
     label: "Large",
-    caption: "Statistik & mini grafik",
-    w: 6,
-    h: 3,
+    caption: "Besar 8×4 · Grafik detail & ringkasan",
+    w: 8,
+    h: 4,
     previewKind: "chart",
   },
 ];
 
 export const WIDE_KPI_SIZE_PRESETS: WidgetSizePreset[] = [
   {
+    id: "small",
+    label: "Small",
+    caption: "Kompak 3×2 · Nilai ringkas",
+    w: 3,
+    h: 2,
+    previewKind: "kpi",
+  },
+  {
     id: "medium",
     label: "Medium",
-    caption: "Angka utama & ringkasan",
+    caption: "Sedang 4×2 · Angka utama & ringkasan",
     w: 4,
     h: 2,
     previewKind: "kpi-detail",
@@ -108,9 +116,9 @@ export const WIDE_KPI_SIZE_PRESETS: WidgetSizePreset[] = [
   {
     id: "large",
     label: "Large",
-    caption: "Statistik lengkap & tren",
+    caption: "Besar 8×4 · Statistik lengkap & tren",
     w: 8,
-    h: 3,
+    h: 4,
     previewKind: "chart",
   },
 ];
@@ -119,15 +127,15 @@ export const CHART_SIZE_PRESETS: WidgetSizePreset[] = [
   {
     id: "medium",
     label: "Medium",
-    caption: "Grafik ringkas",
-    w: 6,
+    caption: "Sedang 5×3 · Grafik ringkas",
+    w: 5,
     h: 3,
     previewKind: "chart",
   },
   {
     id: "large",
     label: "Large",
-    caption: "Grafik detail & metrik",
+    caption: "Besar 8×4 · Grafik detail & metrik",
     w: 8,
     h: 4,
     previewKind: "chart",
@@ -135,9 +143,9 @@ export const CHART_SIZE_PRESETS: WidgetSizePreset[] = [
   {
     id: "wide",
     label: "Wide",
-    caption: "Analitik penuh 1 baris",
+    caption: "Lebar 16×5 · Analitik penuh 1 baris",
     w: 16,
-    h: 4,
+    h: 5,
     previewKind: "split",
   },
 ];
@@ -146,17 +154,17 @@ export const LIST_SIZE_PRESETS: WidgetSizePreset[] = [
   {
     id: "medium",
     label: "Medium",
-    caption: "Daftar ringkas",
-    w: 6,
+    caption: "Sedang 5×3 · Daftar ringkas",
+    w: 5,
     h: 3,
     previewKind: "list",
   },
   {
     id: "large",
     label: "Large",
-    caption: "Daftar lengkap & aksi",
+    caption: "Besar 8×5 · Daftar lengkap & aksi",
     w: 8,
-    h: 4,
+    h: 5,
     previewKind: "list",
   },
 ];
@@ -192,6 +200,7 @@ export function resolveWidgetSizePreset(
  */
 export function packLayout(items: WidgetInstance[]): WidgetInstance[] {
   const occupied = new Set<string>();
+  const seenIds = new Set<string>();
   const packed: WidgetInstance[] = [];
 
   const isFree = (x: number, y: number, w: number, h: number) => {
@@ -212,7 +221,13 @@ export function packLayout(items: WidgetInstance[]): WidgetInstance[] {
     }
   };
 
-  for (const raw of items) {
+  for (let i = 0; i < items.length; i++) {
+    const raw = items[i];
+    let uniqueId = raw.instanceId || `${raw.widgetId}-${i}`;
+    while (seenIds.has(uniqueId)) {
+      uniqueId = `${raw.widgetId}-${i}-${seenIds.size}`;
+    }
+    seenIds.add(uniqueId);
     const w = Math.max(1, Math.min(GRID_COLS, raw.w));
     const h = Math.max(1, Math.min(8, raw.h));
     let placed = false;
@@ -221,7 +236,7 @@ export function packLayout(items: WidgetInstance[]): WidgetInstance[] {
     const startY = Math.max(0, raw.y);
     if (isFree(startX, startY, w, h)) {
       mark(startX, startY, w, h);
-      packed.push({ ...raw, x: startX, y: startY, w, h });
+      packed.push({ ...raw, instanceId: uniqueId, x: startX, y: startY, w, h });
       placed = true;
     }
 
@@ -230,7 +245,7 @@ export function packLayout(items: WidgetInstance[]): WidgetInstance[] {
         for (let x = 0; x <= GRID_COLS - w; x++) {
           if (isFree(x, y, w, h)) {
             mark(x, y, w, h);
-            packed.push({ ...raw, x, y, w, h });
+            packed.push({ ...raw, instanceId: uniqueId, x, y, w, h });
             placed = true;
             break;
           }

@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
-import { getCurrentUserProfile } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/auth/rbac";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { getUserPlatformContext } from "@/lib/core/context";
 
 const undoSchema = z.object({
   session_id: z.string().uuid(),
@@ -10,15 +9,17 @@ const undoSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const profile = await getCurrentUserProfile();
-  if (!profile || !profile.is_active) {
+  const [ctx, body] = await Promise.all([
+    getUserPlatformContext(),
+    request.json().catch(() => null),
+  ]);
+  if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!hasPermission(profile.role, "outbound:scan")) {
+  if (!ctx.permissions.includes("outbound:scan")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const body = await request.json().catch(() => null);
   const parsed = undoSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -27,11 +28,11 @@ export async function POST(request: Request) {
     );
   }
 
-  const supabase = await createClient();
-  const { data, error } = await supabase.rpc("process_outbound_undo", {
+  const admin = createAdminClient();
+  const { data, error } = await admin.rpc("process_outbound_undo", {
     p_session_id: parsed.data.session_id,
     p_sku: parsed.data.sku,
-    p_user_id: profile.id,
+    p_user_id: ctx.profile.id,
   });
 
   if (error) {

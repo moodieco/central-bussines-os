@@ -44,10 +44,10 @@ export default function LoginPage() {
           </div>
           <div>
             <h1 className="text-lg font-semibold text-slate-900">
-              Central Warehouse OS
+              Central Business OS
             </h1>
             <p className="text-xs text-slate-500">
-              Masuk ke sistem gudang terpusat
+              Masuk ke platform operasional terintegrasi
             </p>
           </div>
         </div>

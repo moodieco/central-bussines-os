@@ -53,7 +53,7 @@ export async function updateSession(request: NextRequest) {
 
   if (user && isAuthPage) {
     const url = request.nextUrl.clone();
-    url.pathname = "/";
+    url.pathname = "/apps";
     return NextResponse.redirect(url);
   }
 

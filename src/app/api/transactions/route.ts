@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
-import { getCurrentUserProfile } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/auth/rbac";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { getUserPlatformContext } from "@/lib/core/context";
 
 export async function GET(request: Request) {
-  const profile = await getCurrentUserProfile();
-  if (!profile || !profile.is_active) {
+  const ctx = await getUserPlatformContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!hasPermission(profile.role, "transactions:read")) {
+  if (!ctx.permissions.includes("transactions:read")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -21,7 +20,7 @@ export async function GET(request: Request) {
   const rangeFrom = (page - 1) * pageSize;
   const rangeTo = rangeFrom + pageSize - 1;
 
-  const supabase = await createClient();
+  const supabase = createAdminClient();
   let query = supabase
     .from("stock_movements")
     .select(

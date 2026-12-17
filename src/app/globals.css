@@ -417,8 +417,8 @@
   --sidebar-primary-foreground: 158 60% 10%;
 }
 
-[data-palette="pastel"] [data-app="sales"],
-:root:not([data-palette]) [data-app="sales"] {
+[data-palette="pastel"] [data-app="production"],
+:root:not([data-palette]) [data-app="production"] {
   --primary: 10 82% 58%;
   --primary-foreground: 0 0% 99%;
   --ring: 10 82% 58%;
@@ -427,8 +427,8 @@
   --sidebar-primary: 10 82% 58%;
   --sidebar-primary-foreground: 0 0% 99%;
 }
-.dark[data-palette="pastel"] [data-app="sales"],
-.dark:not([data-palette]) [data-app="sales"] {
+.dark[data-palette="pastel"] [data-app="production"],
+.dark:not([data-palette]) [data-app="production"] {
   --primary: 12 86% 65%;
   --primary-foreground: 12 40% 10%;
   --ring: 12 86% 65%;
@@ -583,5 +583,38 @@
   .cbos-widget-item {
     grid-column: var(--wx, auto) / span var(--ww, 4);
     grid-row: var(--wy, auto) / span var(--wh, 2);
+  }
+}
+
+/* Official A4 Print Layout for Surat Jalan */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+  aside,
+  header,
+  nav,
+  .no-print {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+  }
+  .print-a4-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #111827 !important;
   }
 }

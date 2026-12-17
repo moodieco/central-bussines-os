@@ -98,6 +98,20 @@ export function DashboardWidgetBuilder({
   }, [appKey, initialLayout]);
 
   useEffect(() => {
+    function handleExternalEdit(ev: Event) {
+      const custom = ev as CustomEvent<{ appKey?: string }>;
+      if (!custom.detail?.appKey || custom.detail.appKey === appKey) {
+        setDraftLayout(savedLayout);
+        setEditing(true);
+        setStatusMessage(null);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    }
+    window.addEventListener("cbos-open-widget-editor", handleExternalEdit);
+    return () => window.removeEventListener("cbos-open-widget-editor", handleExternalEdit);
+  }, [appKey, savedLayout]);
+
+  useEffect(() => {
     if (!statusMessage) return;
     const t = setTimeout(() => setStatusMessage(null), 3500);
     return () => clearTimeout(t);
@@ -336,15 +350,6 @@ export function DashboardWidgetBuilder({
           >
             <X className="h-3.5 w-3.5" />
           </button>
-        </div>
-      )}
-
-      {editing && (
-        <div className="rounded-2xl border border-primary/30 bg-accent/40 px-4 py-3 text-xs text-foreground flex flex-wrap items-center justify-between gap-2">
-          <span>
-            <strong>Mode Edit Widget:</strong> Seret widget untuk memindahkan posisi,
-            klik <strong>Ukuran</strong> untuk memilih preset visual ala iPhone, atau klik ikon gerigi untuk konfigurasi.
-          </span>
         </div>
       )}
 

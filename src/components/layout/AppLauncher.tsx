@@ -2,15 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Boxes, Landmark, ShieldCheck, ShoppingBag } from "lucide-react";
+import { Boxes, Factory, Landmark, ShieldCheck, User as UserIcon, Wallet } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { AppKey, PlatformApp } from "@/types/domain";
+import { CANONICAL_APP_ORDER } from "@/lib/core/apps";
+import { usePreferences } from "@/components/providers/PreferencesProvider";
+import type { AppKey, PlatformApp, UserProfile } from "@/types/domain";
 
 const APP_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   Boxes,
+  Factory,
   Landmark,
   ShieldCheck,
-  ShoppingBag,
+  Wallet,
 };
 
 const APP_STYLES: Record<
@@ -35,20 +38,28 @@ const APP_STYLES: Record<
     ring: "ring-violet-400/40 border-violet-400/50 bg-bento-violet/40",
     dot: "bg-violet-500",
   },
-  sales: {
+  production: {
     bg: "bg-bento-coral text-rose-900 dark:text-rose-100 border border-rose-300/60 dark:border-rose-500/30",
     text: "text-rose-700 dark:text-rose-300",
     ring: "ring-rose-400/40 border-rose-400/50 bg-bento-coral/40",
     dot: "bg-rose-500",
+  },
+  payroll: {
+    bg: "bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-100 border border-sky-300/60 dark:border-sky-500/30",
+    text: "text-sky-700 dark:text-sky-300",
+    ring: "ring-sky-400/40 border-sky-400/50 bg-sky-100/40",
+    dot: "bg-sky-500",
   },
 };
 
 interface AppLauncherProps {
   apps: PlatformApp[];
   activeApp: AppKey;
+  profile?: UserProfile;
 }
 
-export function AppLauncher({ apps, activeApp }: AppLauncherProps) {
+export function AppLauncher({ apps, activeApp, profile }: AppLauncherProps) {
+  const { t, language } = usePreferences();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -74,13 +85,26 @@ export function AppLauncher({ apps, activeApp }: AppLauncherProps) {
     };
   }, [open]);
 
+  const orderedApps = [...apps].sort((a, b) => {
+    const ia = CANONICAL_APP_ORDER.indexOf(a.key);
+    const ib = CANONICAL_APP_ORDER.indexOf(b.key);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+
+  const initials = (profile?.full_name ?? "U")
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? "")
+    .join("");
+
   return (
     <div ref={containerRef} className="relative">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        aria-label="Buka App Launcher"
-        title="Central Business OS — Switch App"
+        aria-label={t("apps.appSwitcher")}
+        title={`Central Business OS — ${t("apps.appSwitcher")}`}
         className={cn(
           "h-9 w-9 rounded-lg flex items-center justify-center border transition-colors",
           open
@@ -114,16 +138,33 @@ export function AppLauncher({ apps, activeApp }: AppLauncherProps) {
                 Central Business OS
               </p>
               <p className="text-sm font-semibold text-foreground">
-                Pilih Aplikasi
+                {t("apps.appSwitcherTitle")}
               </p>
             </div>
             <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground tabular-nums">
-              {apps.length} Aktif
+              {orderedApps.length} {t("common.active")}
             </span>
           </div>
 
+          {/* 2 rows x 3 items: 1 Account + 5 Apps (Central Control, Finance, Payroll, Production, Warehouse) */}
           <div className="grid grid-cols-3 gap-2.5">
-            {apps.map((app) => {
+            <Link
+              href={`/settings?tab=account&app=${encodeURIComponent(activeApp)}`}
+              onClick={() => setOpen(false)}
+              className="group flex flex-col items-center text-center p-3 rounded-xl border border-transparent hover:border-border hover:bg-muted/60 transition-all"
+            >
+              <div className="h-10 w-10 rounded-full bg-primary/15 text-primary border border-primary/25 flex items-center justify-center shadow-sm mb-2 text-xs font-bold transition-transform group-hover:scale-105">
+                {initials || <UserIcon className="h-5 w-5" />}
+              </div>
+              <span className="text-xs font-semibold text-foreground leading-tight line-clamp-1">
+                {profile?.full_name?.split(" ")[0] || (language === "en" ? "Account" : "Akun")}
+              </span>
+              <span className="text-[10px] mt-1 font-medium text-muted-foreground">
+                {language === "en" ? "Account" : "Akun"}
+              </span>
+            </Link>
+
+            {orderedApps.map((app) => {
               const Icon = APP_ICONS[app.icon] ?? Boxes;
               const style = APP_STYLES[app.key] ?? APP_STYLES.warehouse;
               const isCurrent = app.key === activeApp;
@@ -160,16 +201,22 @@ export function AppLauncher({ apps, activeApp }: AppLauncherProps) {
                     {isCurrent && (
                       <span className={cn("h-1.5 w-1.5 rounded-full", style.dot)} />
                     )}
-                    {isCurrent ? "Aktif" : "Buka"}
+                    {isCurrent
+                      ? t("common.active")
+                      : language === "en"
+                      ? "Open"
+                      : "Buka"}
                   </span>
                 </Link>
               );
             })}
           </div>
 
-          {apps.length === 0 && (
+          {orderedApps.length === 0 && (
             <p className="text-xs text-muted-foreground text-center py-4">
-              Tidak ada aplikasi yang diizinkan untuk akun ini.
+              {language === "en"
+                ? "No apps enabled for this account."
+                : "Tidak ada aplikasi yang diizinkan untuk akun ini."}
             </p>
           )}
         </div>

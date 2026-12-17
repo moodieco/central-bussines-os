@@ -1,7 +1,5 @@
-import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { requireUserProfile } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/auth/rbac";
+import { requireAppAccess } from "@/lib/core/context";
 import { QRLabelGenerator } from "@/components/qr/QRLabelGenerator";
 
 export default async function QRLabelsPage({
@@ -9,10 +7,7 @@ export default async function QRLabelsPage({
 }: {
   searchParams: Promise<{ sku?: string }>;
 }) {
-  const profile = await requireUserProfile();
-  if (!hasPermission(profile.role, "qr:print")) {
-    redirect("/");
-  }
+  await requireAppAccess("warehouse", "qr:print");
 
   const { sku } = await searchParams;
   const supabase = await createClient();

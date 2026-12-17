@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Hash, Plus, Sparkles } from "lucide-react";
+import { Plus, Sparkles } from "lucide-react";
 
 const LETTER_SIZES = ["XS", "S", "M", "L", "XL", "XXL", "3XL"] as const;
 const NUMERIC_SIZES = [
@@ -49,7 +49,7 @@ export function BulkSizePicker({
   const [color, setColor] = useState("");
   const [minThreshold, setMinThreshold] = useState(10);
   const [selectedSizes, setSelectedSizes] = useState<string[]>([]);
-  const [showNumericSizes, setShowNumericSizes] = useState(false);
+  const [sizeMode, setSizeMode] = useState<"letter" | "number">("letter");
   const [customSize, setCustomSize] = useState("");
 
   function toggleSize(size: string) {
@@ -66,6 +66,12 @@ export function BulkSizePicker({
     }
     setCustomSize("");
   }
+
+  const extraCustomSizes = selectedSizes.filter(
+    (s) =>
+      !(LETTER_SIZES as readonly string[]).includes(s) &&
+      !(NUMERIC_SIZES as readonly string[]).includes(s)
+  );
 
   function handleGenerate() {
     const trimmedColor = color.trim();
@@ -144,116 +150,105 @@ export function BulkSizePicker({
         </div>
       </div>
 
-      {/* Letter Sizes */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
-            Pilih Size (klik untuk memilih banyak sekaligus)
-          </span>
+      {/* Size Mode Switcher: Letter vs Number + Custom Size */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setSizeMode("letter")}
+              className={`px-3 py-1 rounded-md font-semibold transition-colors ${
+                sizeMode === "letter"
+                  ? "bg-slate-900 text-white dark:bg-indigo-600"
+                  : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
+              }`}
+            >
+              Letter
+            </button>
+            <button
+              type="button"
+              onClick={() => setSizeMode("number")}
+              className={`px-3 py-1 rounded-md font-semibold transition-colors ${
+                sizeMode === "number"
+                  ? "bg-slate-900 text-white dark:bg-indigo-600"
+                  : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
+              }`}
+            >
+              Number
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => {
-              const allSelected = LETTER_SIZES.every((s) =>
-                selectedSizes.includes(s)
-              );
+              const target = sizeMode === "letter" ? LETTER_SIZES : NUMERIC_SIZES;
+              const allSelected = target.every((s) => selectedSizes.includes(s));
               if (allSelected) {
                 setSelectedSizes((prev) =>
-                  prev.filter((s) => !(LETTER_SIZES as readonly string[]).includes(s))
+                  prev.filter((s) => !(target as readonly string[]).includes(s))
                 );
               } else {
-                setSelectedSizes((prev) =>
-                  Array.from(new Set([...prev, ...LETTER_SIZES]))
-                );
+                setSelectedSizes((prev) => Array.from(new Set([...prev, ...target])));
               }
             }}
             className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
           >
-            Pilih Semua Huruf
+            Pilih Semua ({sizeMode === "letter" ? "Letter" : "Number"})
           </button>
         </div>
 
         <div className="flex flex-wrap gap-1.5">
-          {LETTER_SIZES.map((size) => {
+          {(sizeMode === "letter" ? LETTER_SIZES : NUMERIC_SIZES).map((size) => {
             const active = selectedSizes.includes(size);
             return (
               <button
                 key={size}
                 type="button"
                 onClick={() => toggleSize(size)}
-                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                   active
                     ? "bg-slate-900 text-white border-slate-900 dark:bg-indigo-600 dark:border-indigo-500"
                     : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700"
                 }`}
               >
-                {active && <Check className="h-3 w-3" />}
                 {size}
               </button>
             );
           })}
+          {extraCustomSizes.map((size) => (
+            <button
+              key={size}
+              type="button"
+              onClick={() => toggleSize(size)}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold border bg-slate-900 text-white border-slate-900 dark:bg-indigo-600 dark:border-indigo-500 transition-colors"
+            >
+              {size}
+            </button>
+          ))}
         </div>
 
-        {/* Toggle button for numeric sizes */}
-        <div className="pt-1 flex flex-wrap items-center gap-2">
+        {/* Custom Size input */}
+        <div className="pt-1 flex items-center gap-1.5">
+          <input
+            type="text"
+            placeholder="Custom Size"
+            value={customSize}
+            onChange={(e) => setCustomSize(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                handleAddCustomSize();
+              }
+            }}
+            className="flex-1 max-w-[180px] h-8 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 text-xs text-slate-900 dark:text-slate-100"
+          />
           <button
             type="button"
-            onClick={() => setShowNumericSizes((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
-              showNumericSizes
-                ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-700"
-                : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700"
-            }`}
+            onClick={handleAddCustomSize}
+            className="h-8 px-3 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
           >
-            <Hash className="h-3 w-3" />
-            {showNumericSizes ? "Sembunyikan Size Angka" : "Pilihan Size Angka (27–44)"}
+            + Custom Size
           </button>
-
-          <div className="flex items-center gap-1 ml-auto">
-            <input
-              type="text"
-              placeholder="Size custom (All Size, 35...)"
-              value={customSize}
-              onChange={(e) => setCustomSize(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  handleAddCustomSize();
-                }
-              }}
-              className="w-36 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] text-slate-900 dark:text-slate-100"
-            />
-            <button
-              type="button"
-              onClick={handleAddCustomSize}
-              className="px-2 py-1 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
-            >
-              +Size
-            </button>
-          </div>
         </div>
-
-        {showNumericSizes && (
-          <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-200/80 dark:border-slate-700">
-            {NUMERIC_SIZES.map((size) => {
-              const active = selectedSizes.includes(size);
-              return (
-                <button
-                  key={size}
-                  type="button"
-                  onClick={() => toggleSize(size)}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors ${
-                    active
-                      ? "bg-slate-900 text-white border-slate-900 dark:bg-indigo-600 dark:border-indigo-500"
-                      : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700"
-                  }`}
-                >
-                  {active && <Check className="h-3 w-3" />}
-                  {size}
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
 
       <div className="flex items-center justify-between gap-2 pt-1">

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, X } from "lucide-react";
+import { Plus, Trash2, X } from "lucide-react";
 
 interface VariantOpt {
   id: string;
@@ -35,8 +35,9 @@ export function RequestsManager({
 }) {
   const [rows, setRows] = useState<RequestRow[]>(initialRequests);
   const [showModal, setShowModal] = useState(false);
-  const [variantId, setVariantId] = useState(variants[0]?.id ?? "");
-  const [quantity, setQuantity] = useState(1);
+  const [reqRows, setReqRows] = useState<Array<{ variant_id: string; quantity: string }>>([
+    { variant_id: variants[0]?.id ?? "", quantity: "" },
+  ]);
   const [purpose, setPurpose] = useState("Photoshoot");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
@@ -93,15 +94,25 @@ export function RequestsManager({
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
+    const valid = reqRows.filter((r) => r.variant_id && Number(r.quantity) > 0);
+    if (valid.length === 0) return;
     setSaving(true);
     try {
       const res = await fetch("/api/requests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ variant_id: variantId, quantity, purpose, notes }),
+        body: JSON.stringify({
+          items: valid.map((r) => ({
+            variant_id: r.variant_id,
+            quantity: Number(r.quantity),
+          })),
+          purpose,
+          notes,
+        }),
       });
       if (res.ok) {
         setShowModal(false);
+        setReqRows([{ variant_id: variants[0]?.id ?? "", quantity: "" }]);
         setNotes("");
         await refresh();
       }
@@ -237,7 +248,7 @@ export function RequestsManager({
 
       {showModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-semibold text-slate-900">
                 Buat Request Produk
@@ -247,34 +258,62 @@ export function RequestsManager({
               </button>
             </div>
             <form onSubmit={handleCreate} className="space-y-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Pilih SKU
-                </label>
-                <select
-                  value={variantId}
-                  onChange={(e) => setVariantId(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                >
-                  {variants.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.sku} — {v.product_name} (Tersedia: {v.available_qty})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Jumlah
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  required
-                  value={quantity}
-                  onChange={(e) => setQuantity(Number(e.target.value))}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-slate-700">Daftar Produk / SKU &amp; Jumlah ({reqRows.length})</label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setReqRows((prev) => [
+                        ...prev,
+                        { variant_id: prev[prev.length - 1]?.variant_id ?? variants[0]?.id ?? "", quantity: "" },
+                      ])
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-medium hover:bg-slate-50"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Tambah
+                  </button>
+                </div>
+                {reqRows.map((row, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                    <select
+                      required
+                      value={row.variant_id}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setReqRows((prev) => prev.map((r, i) => (i === idx ? { ...r, variant_id: val } : r)));
+                      }}
+                      className="col-span-8 h-9 rounded-lg border border-slate-300 px-2.5 text-xs bg-white"
+                    >
+                      {variants.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.sku} — {v.product_name} (Tersedia: {v.available_qty})
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      placeholder="Jumlah"
+                      value={row.quantity}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setReqRows((prev) => prev.map((r, i) => (i === idx ? { ...r, quantity: val } : r)));
+                      }}
+                      className={`${reqRows.length > 1 ? "col-span-3" : "col-span-4"} h-9 rounded-lg border border-slate-300 px-2.5 text-xs`}
+                    />
+                    {reqRows.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setReqRows((prev) => prev.filter((_, i) => i !== idx))}
+                        className="col-span-1 text-red-500 flex justify-center"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">

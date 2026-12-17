@@ -1,12 +1,31 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Layers, Plus, X } from "lucide-react";
-import { formatIDR } from "@/lib/core/format";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronDown,
+  ChevronRight,
+  Eye,
+  History,
+  Layers,
+  Tag,
+  X,
+} from "lucide-react";
+import { formatDate, formatIDR } from "@/lib/core/format";
+
+interface ProductOption {
+  id: string;
+  product_code: string;
+  name: string;
+  category: string;
+}
 
 interface VariantOption {
   id: string;
+  product_id: string;
   sku: string;
   color: string;
   size: string;
@@ -24,10 +43,12 @@ interface BatchRow {
   unit_cost: number;
   received_at: string;
   product_variants?: {
+    id?: string;
+    product_id?: string;
     sku: string;
     color: string;
     size: string;
-    products?: { name: string } | null;
+    products?: { id?: string; name: string; product_code?: string } | null;
   } | null;
 }
 
@@ -43,333 +64,601 @@ interface CogsRow {
   inventory_batches?: { batch_code: string } | null;
 }
 
+interface HppVersionRow {
+  id: string;
+  product_id: string | null;
+  version_no: number;
+  unit_cost: number;
+  effective_date: string;
+  change_reason: string;
+  is_current: boolean;
+  created_at: string;
+}
+
+type HppSortKey = "product_code" | "name" | "category" | "unit_cost";
+
 export function ValuationManager({
+  initialTab = "valuation",
+  products,
   variants,
   batches,
   cogsIssues,
+  hppVersions,
   canManage,
   migrationReady,
 }: {
+  initialTab?: "valuation" | "hpp";
+  products: ProductOption[];
   variants: VariantOption[];
   batches: BatchRow[];
   cogsIssues: CogsRow[];
+  hppVersions: HppVersionRow[];
   canManage: boolean;
   migrationReady: boolean;
 }) {
   const router = useRouter();
-  const [showReceipt, setShowReceipt] = useState(false);
-  const [variantId, setVariantId] = useState(variants[0]?.id ?? "");
-  const [qty, setQty] = useState("");
-  const [unitCost, setUnitCost] = useState("");
-  const [sourceType, setSourceType] = useState("opening_balance");
-  const [costBasis, setCostBasis] = useState("actual_purchase_cost");
-  const [notes, setNotes] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [activeTab, setActiveTab] = useState<"valuation" | "hpp">(initialTab);
+  const [expandedProducts, setExpandedProducts] = useState<Set<string>>(new Set());
+  const [expandedSkus, setExpandedSkus] = useState<Set<string>>(new Set());
 
-  const totalRemainingUnits = batches.reduce(
-    (s, b) => s + Number(b.remaining_qty),
-    0
-  );
-  const totalAssetValue = batches.reduce(
-    (s, b) => s + Number(b.remaining_qty) * Number(b.unit_cost),
-    0
-  );
+  // HPP Sorting
+  const [hppSortKey, setHppSortKey] = useState<HppSortKey>("name");
+  const [hppSortDir, setHppSortDir] = useState<"asc" | "desc">("asc");
+
+  // HPP Product Detail & Update Modal
+  const [detailProduct, setDetailProduct] = useState<ProductOption | null>(null);
+  const [newHppPrice, setNewHppPrice] = useState("");
+  const [newHppReason, setNewHppReason] = useState("");
+  const [hppError, setHppError] = useState<string | null>(null);
+  const [hppSaving, setHppSaving] = useState(false);
+
+  const totalRemainingUnits = batches.reduce((s, b) => s + Number(b.remaining_qty), 0);
+  const totalAssetValue = batches.reduce((s, b) => s + Number(b.remaining_qty) * Number(b.unit_cost), 0);
   const totalCogi = cogsIssues.reduce((s, c) => s + Number(c.total_cost), 0);
 
-  // Per-SKU Valuation Summary (shows Weighted Average vs Layered FIFO)
-  const skuMap = new Map<
-    string,
-    { sku: string; name: string; qty: number; value: number; batchCount: number }
-  >();
-  for (const b of batches) {
-    if (b.remaining_qty <= 0) continue;
-    const sku = b.product_variants?.sku ?? b.variant_id;
-    const name = b.product_variants?.products?.name ?? "";
-    const cur = skuMap.get(b.variant_id) ?? {
-      sku,
-      name,
-      qty: 0,
-      value: 0,
-      batchCount: 0,
-    };
-    cur.qty += Number(b.remaining_qty);
-    cur.value += Number(b.remaining_qty) * Number(b.unit_cost);
-    cur.batchCount += 1;
-    skuMap.set(b.variant_id, cur);
-  }
-  const skuSummaries = Array.from(skuMap.values());
+  const productHppMap = useMemo(() => {
+    const map = new Map<string, { current: HppVersionRow | null; history: HppVersionRow[] }>();
+    for (const p of products) {
+      map.set(p.id, { current: null, history: [] });
+    }
+    for (const v of hppVersions) {
+      if (!v.product_id) continue;
+      const entry = map.get(v.product_id) ?? { current: null, history: [] };
+      entry.history.push(v);
+      if (v.is_current && !entry.current) {
+        entry.current = v;
+      }
+      map.set(v.product_id, entry);
+    }
+    for (const entry of map.values()) {
+      if (!entry.current && entry.history.length > 0) {
+        entry.current = entry.history[0];
+      }
+    }
+    return map;
+  }, [products, hppVersions]);
 
-  async function handleAddBatch(e: React.FormEvent) {
+  // Group valuation by Product -> SKU -> Cost Layers (oldest on top)
+  const productValuations = useMemo(() => {
+    const variantLookup = new Map(variants.map((v) => [v.id, v]));
+    const prodInfoLookup = new Map(products.map((p) => [p.id, p]));
+
+    const prodMap = new Map<
+      string,
+      {
+        productId: string;
+        productName: string;
+        productCode: string;
+        qty: number;
+        value: number;
+        batchCount: number;
+        skus: Map<
+          string,
+          {
+            variantId: string;
+            sku: string;
+            color: string;
+            size: string;
+            qty: number;
+            value: number;
+            layers: BatchRow[];
+          }
+        >;
+      }
+    >();
+
+    for (const b of batches) {
+      if (Number(b.remaining_qty) <= 0) continue;
+      const vOpt = variantLookup.get(b.variant_id);
+      const pv = b.product_variants;
+      const productId = pv?.product_id ?? pv?.products?.id ?? vOpt?.product_id ?? "unknown";
+      const pOpt = prodInfoLookup.get(productId);
+      const productName = pv?.products?.name ?? vOpt?.product_name ?? pOpt?.name ?? "Produk";
+      const productCode = pv?.products?.product_code ?? pOpt?.product_code ?? "";
+      const sku = pv?.sku ?? vOpt?.sku ?? b.variant_id;
+      const color = pv?.color ?? vOpt?.color ?? "";
+      const size = pv?.size ?? vOpt?.size ?? "";
+
+      const prodEntry = prodMap.get(productId) ?? {
+        productId,
+        productName,
+        productCode,
+        qty: 0,
+        value: 0,
+        batchCount: 0,
+        skus: new Map(),
+      };
+
+      const qty = Number(b.remaining_qty);
+      const val = qty * Number(b.unit_cost);
+      prodEntry.qty += qty;
+      prodEntry.value += val;
+      prodEntry.batchCount += 1;
+
+      const skuEntry = prodEntry.skus.get(b.variant_id) ?? {
+        variantId: b.variant_id,
+        sku,
+        color,
+        size,
+        qty: 0,
+        value: 0,
+        layers: [],
+      };
+      skuEntry.qty += qty;
+      skuEntry.value += val;
+      skuEntry.layers.push(b);
+      prodEntry.skus.set(b.variant_id, skuEntry);
+      prodMap.set(productId, prodEntry);
+    }
+
+    return Array.from(prodMap.values()).map((p) => ({
+      ...p,
+      skuList: Array.from(p.skus.values()).map((s) => ({
+        ...s,
+        // Oldest price on top, newer prices below
+        layers: [...s.layers].sort(
+          (a, b) => new Date(a.received_at).getTime() - new Date(b.received_at).getTime()
+        ),
+      })),
+    }));
+  }, [batches, products, variants]);
+
+  const sortedHppProducts = useMemo(() => {
+    const dir = hppSortDir === "asc" ? 1 : -1;
+    return [...products].sort((a, b) => {
+      if (hppSortKey === "unit_cost") {
+        const ca = productHppMap.get(a.id)?.current?.unit_cost ?? -1;
+        const cb = productHppMap.get(b.id)?.current?.unit_cost ?? -1;
+        return (ca - cb) * dir;
+      }
+      return String(a[hppSortKey] ?? "").localeCompare(String(b[hppSortKey] ?? "")) * dir;
+    });
+  }, [products, hppSortKey, hppSortDir, productHppMap]);
+
+  function toggleHppSort(key: HppSortKey) {
+    if (hppSortKey === key) setHppSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    else {
+      setHppSortKey(key);
+      setHppSortDir("asc");
+    }
+  }
+
+  function HppSortIcon({ col }: { col: HppSortKey }) {
+    if (hppSortKey !== col) return <ArrowUpDown className="h-3 w-3 opacity-50" />;
+    return hppSortDir === "asc" ? <ArrowUp className="h-3 w-3 text-primary" /> : <ArrowDown className="h-3 w-3 text-primary" />;
+  }
+
+  function toggleProduct(id: string) {
+    setExpandedProducts((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSku(id: string) {
+    setExpandedSkus((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function handleUpdateProductHpp(e: React.FormEvent) {
     e.preventDefault();
-    setSaving(true);
-    const res = await fetch("/api/finance/valuation", {
+    if (!detailProduct) return;
+    setHppSaving(true);
+    setHppError(null);
+    const res = await fetch("/api/finance/hpp", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        mode: "receipt",
-        variant_id: variantId,
-        qty: Number(qty),
-        unit_cost: Number(unitCost),
-        source_type: sourceType,
-        cost_basis: costBasis,
-        notes: notes || null,
+        product_id: detailProduct.id,
+        unit_cost: Number(newHppPrice),
+        change_reason: newHppReason.trim() || "Update HPP Produk",
       }),
     });
-    setSaving(false);
-    if (res.ok) {
-      setShowReceipt(false);
-      setQty("");
-      setUnitCost("");
-      setNotes("");
-      router.refresh();
+    const json = await res.json();
+    setHppSaving(false);
+    if (!res.ok) {
+      setHppError(json.error ?? "Gagal memperbarui HPP produk");
+      return;
     }
+    setNewHppPrice("");
+    setNewHppReason("");
+    setDetailProduct(null);
+    router.refresh();
   }
+
+  const selectedDetailHpp = detailProduct ? productHppMap.get(detailProduct.id) : null;
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold text-slate-900">
-            Inventory Valuation & Costing
-          </h1>
-          <p className="text-sm text-slate-500">
-            Valuasi per batch (FIFO, Weighted Average, Specific ID). Stok lama
-            mempertahankan biaya historisnya saat HPP baru masuk.
+          <h1 className="text-2xl font-semibold text-foreground">Inventory Valuation &amp; HPP</h1>
+          <p className="text-sm text-muted-foreground">
+            Valuasi persediaan per produk &amp; SKU beserta rincian layer harga masuk, dan penetapan HPP per produk.
           </p>
         </div>
-        {canManage && migrationReady && variants.length > 0 && (
-          <button
-            onClick={() => setShowReceipt((v) => !v)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
-          >
-            <Plus className="h-4 w-4" />
-            Tambah Batch Valuasi
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-border bg-card p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setActiveTab("valuation")}
+              className={`px-3.5 py-1.5 rounded-lg font-semibold transition-colors ${
+                activeTab === "valuation"
+                  ? "bg-primary text-primary-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Inventory Valuation
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("hpp")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg font-semibold transition-colors ${
+                activeTab === "hpp"
+                  ? "bg-primary text-primary-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Tag className="h-3.5 w-3.5" />
+              HPP
+            </button>
+          </div>
+        </div>
       </div>
 
       {!migrationReady && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
-          Jalankan migrasi{" "}
-          <code className="font-mono font-semibold">
-            supabase/migrations/0011_cost_hpp_inventory_batches.sql
-          </code>{" "}
-          di Supabase SQL Editor terlebih dahulu.
+          Pastikan migrasi Finance &amp; HPP telah dijalankan di Supabase SQL Editor.
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white rounded-xl border border-slate-200 p-5">
-          <p className="text-xs font-medium text-slate-500">Total Nilai Persediaan</p>
-          <p className="text-2xl font-semibold text-slate-900 mt-1">
-            {formatIDR(totalAssetValue)}
-          </p>
-        </div>
-        <div className="bg-white rounded-xl border border-slate-200 p-5">
-          <p className="text-xs font-medium text-slate-500">Total Unit Tersisa (Batch)</p>
-          <p className="text-2xl font-semibold text-slate-900 mt-1">
-            {totalRemainingUnits.toLocaleString("id-ID")} pcs
-          </p>
-        </div>
-        <div className="bg-white rounded-xl border border-slate-200 p-5">
-          <p className="text-xs font-medium text-slate-500">
-            Total Cost of Goods Issued (COGI)
-          </p>
-          <p className="text-2xl font-semibold text-slate-900 mt-1">
-            {formatIDR(totalCogi)}
-          </p>
-        </div>
-      </div>
-
-      {showReceipt && (
-        <form
-          onSubmit={handleAddBatch}
-          className="bg-white rounded-xl border border-slate-200 p-5 space-y-4"
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">
-              Catat Batch Biaya Persediaan
-            </h2>
-            <button type="button" onClick={() => setShowReceipt(false)}>
-              <X className="h-4 w-4 text-slate-400" />
-            </button>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <select
-              value={variantId}
-              onChange={(e) => setVariantId(e.target.value)}
-              className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-            >
-              {variants.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.sku} — {v.product_name}
-                </option>
-              ))}
-            </select>
-            <input
-              type="number"
-              required
-              min="1"
-              placeholder="Jumlah Unit (Qty)"
-              value={qty}
-              onChange={(e) => setQty(e.target.value)}
-              className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-            />
-            <input
-              type="number"
-              required
-              min="0"
-              placeholder="Biaya / Unit (Rp)"
-              value={unitCost}
-              onChange={(e) => setUnitCost(e.target.value)}
-              className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-            />
-            <select
-              value={sourceType}
-              onChange={(e) => setSourceType(e.target.value)}
-              className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-            >
-              <option value="opening_balance">Opening Balance</option>
-              <option value="stock_in">Stock In Purchase</option>
-              <option value="production">Production Batch</option>
-              <option value="adjustment">Adjustment</option>
-            </select>
-            <select
-              value={costBasis}
-              onChange={(e) => setCostBasis(e.target.value)}
-              className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-            >
-              <option value="actual_purchase_cost">Actual Purchase Cost</option>
-              <option value="actual_production_cost">Actual Production Cost</option>
-              <option value="standard_hpp">Standard HPP</option>
-            </select>
-            <input
-              placeholder="Catatan Batch"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-            />
-          </div>
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium"
-            >
-              {saving ? "Menyimpan..." : "Simpan Batch"}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* SKU Summary */}
-      {skuSummaries.length > 0 && (
-        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-100 flex items-center gap-2">
-            <Layers className="h-4 w-4 text-emerald-600" />
-            <h2 className="text-sm font-semibold text-slate-900">
-              Ringkasan Valuasi per SKU (Weighted Average & Total Layer)
-            </h2>
+      {activeTab === "hpp" ? (
+        <div className="bg-card rounded-xl border border-border overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-border flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">Daftar HPP per Produk ({products.length})</h2>
+              <p className="text-xs text-muted-foreground">Klik Detail pada masing-masing produk untuk melihat riwayat atau memperbarui nominal HPP.</p>
+            </div>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
+            <table className="w-full text-xs">
+              <thead className="bg-muted/50 text-muted-foreground border-b border-border">
                 <tr>
-                  <th className="text-left px-5 py-2.5">SKU</th>
-                  <th className="text-left px-5 py-2.5">Produk</th>
-                  <th className="text-right px-5 py-2.5">Batch Aktif</th>
-                  <th className="text-right px-5 py-2.5">Qty Tersisa</th>
-                  <th className="text-right px-5 py-2.5">Weighted Avg / Unit</th>
-                  <th className="text-right px-5 py-2.5">Total Nilai Aset</th>
+                  <th className="text-center px-4 py-2.5">
+                    <button type="button" onClick={() => toggleHppSort("product_code")} className="inline-flex items-center gap-1 hover:text-foreground">
+                      Kode <HppSortIcon col="product_code" />
+                    </button>
+                  </th>
+                  <th className="text-center px-4 py-2.5">
+                    <button type="button" onClick={() => toggleHppSort("name")} className="inline-flex items-center gap-1 hover:text-foreground">
+                      Nama Produk <HppSortIcon col="name" />
+                    </button>
+                  </th>
+                  <th className="text-center px-4 py-2.5">
+                    <button type="button" onClick={() => toggleHppSort("category")} className="inline-flex items-center gap-1 hover:text-foreground">
+                      Kategori <HppSortIcon col="category" />
+                    </button>
+                  </th>
+                  <th className="text-center px-4 py-2.5">
+                    <button type="button" onClick={() => toggleHppSort("unit_cost")} className="inline-flex items-center gap-1 hover:text-foreground">
+                      HPP Aktif <HppSortIcon col="unit_cost" />
+                    </button>
+                  </th>
+                  <th className="text-center px-4 py-2.5">Versi</th>
+                  <th className="text-center px-4 py-2.5">Aksi</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
-                {skuSummaries.map((s) => (
-                  <tr key={s.sku}>
-                    <td className="px-5 py-2.5 font-mono text-xs font-semibold">
-                      {s.sku}
-                    </td>
-                    <td className="px-5 py-2.5 text-xs text-slate-600">
-                      {s.name}
-                    </td>
-                    <td className="px-5 py-2.5 text-right text-xs">
-                      {s.batchCount}
-                    </td>
-                    <td className="px-5 py-2.5 text-right font-mono text-xs">
-                      {s.qty}
-                    </td>
-                    <td className="px-5 py-2.5 text-right font-mono text-xs">
-                      {formatIDR(s.qty > 0 ? s.value / s.qty : 0)}
-                    </td>
-                    <td className="px-5 py-2.5 text-right font-mono text-xs font-semibold text-slate-900">
-                      {formatIDR(s.value)}
-                    </td>
+              <tbody className="divide-y divide-border/70">
+                {sortedHppProducts.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-10 text-center text-muted-foreground">Belum ada master produk aktif.</td>
                   </tr>
-                ))}
+                ) : (
+                  sortedHppProducts.map((p) => {
+                    const info = productHppMap.get(p.id);
+                    const cur = info?.current ?? null;
+                    return (
+                      <tr key={p.id} className="hover:bg-muted/30">
+                        <td className="px-4 py-3 text-center font-mono">{p.product_code}</td>
+                        <td className="px-4 py-3 text-center font-semibold">{p.name}</td>
+                        <td className="px-4 py-3 text-center text-muted-foreground">{p.category}</td>
+                        <td className="px-4 py-3 text-center font-mono font-semibold">
+                          {cur ? (
+                            <span className="text-emerald-600">{formatIDR(cur.unit_cost)}</span>
+                          ) : (
+                            <span className="text-amber-600 font-normal">Belum diinput</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          {cur ? `v${cur.version_no} (${info?.history.length ?? 1} riwayat)` : "-"}
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDetailProduct(p);
+                              setNewHppPrice("");
+                              setNewHppReason("");
+                              setHppError(null);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border hover:bg-muted font-medium"
+                          >
+                            <Eye className="h-3.5 w-3.5" /> Detail
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
         </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="bg-card rounded-xl border border-border p-5">
+              <p className="text-xs font-medium text-muted-foreground">Total Nilai Persediaan</p>
+              <p className="text-2xl font-semibold text-foreground mt-1 tabular-nums">{formatIDR(totalAssetValue)}</p>
+            </div>
+            <div className="bg-card rounded-xl border border-border p-5">
+              <p className="text-xs font-medium text-muted-foreground">Total Unit Tersisa (Batch)</p>
+              <p className="text-2xl font-semibold text-foreground mt-1 tabular-nums">{totalRemainingUnits.toLocaleString("id-ID")} pcs</p>
+            </div>
+            <div className="bg-card rounded-xl border border-border p-5">
+              <p className="text-xs font-medium text-muted-foreground">Total Cost of Goods Issued (COGI)</p>
+              <p className="text-2xl font-semibold text-foreground mt-1 tabular-nums">{formatIDR(totalCogi)}</p>
+            </div>
+          </div>
+
+          <div className="bg-card rounded-xl border border-border overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-border flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-primary" />
+                <h2 className="text-sm font-semibold text-foreground">
+                  Ringkasan Valuasi per Produk &amp; SKU ({productValuations.length} Produk)
+                </h2>
+              </div>
+              <div className="flex gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setExpandedProducts(new Set(productValuations.map((p) => p.productId)))}
+                  className="px-2.5 py-1 rounded-lg border border-border hover:bg-muted"
+                >
+                  Expand All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExpandedProducts(new Set());
+                    setExpandedSkus(new Set());
+                  }}
+                  className="px-2.5 py-1 rounded-lg border border-border hover:bg-muted"
+                >
+                  Minimize All
+                </button>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-muted/50 text-muted-foreground border-b border-border">
+                  <tr>
+                    <th className="text-left px-4 py-2.5">Produk / SKU / Layer Harga</th>
+                    <th className="text-center px-4 py-2.5">SKU / Batch</th>
+                    <th className="text-center px-4 py-2.5">Qty Tersisa</th>
+                    <th className="text-right px-4 py-2.5">Harga / Unit (Avg)</th>
+                    <th className="text-right px-4 py-2.5">Total Nilai Aset</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/70">
+                  {productValuations.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-10 text-center text-muted-foreground">
+                        Belum ada data batch valuasi persediaan aktif.
+                      </td>
+                    </tr>
+                  ) : (
+                    productValuations.map((prod) => {
+                      const prodOpen = expandedProducts.has(prod.productId);
+                      const prodAvg = prod.qty > 0 ? prod.value / prod.qty : 0;
+                      return (
+                        <Fragment key={prod.productId}>
+                          {/* Product Summary Row */}
+                          <tr
+                            onClick={() => toggleProduct(prod.productId)}
+                            className="bg-muted/20 hover:bg-muted/40 cursor-pointer font-semibold"
+                          >
+                            <td className="px-4 py-3 text-left">
+                              <div className="flex items-center gap-2">
+                                {prodOpen ? <ChevronDown className="h-4 w-4 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 text-muted-foreground" />}
+                                <span>{prod.productName}</span>
+                                {prod.productCode && (
+                                  <span className="font-mono text-[11px] text-muted-foreground font-normal">
+                                    ({prod.productCode})
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-center text-muted-foreground">
+                              {prod.skuList.length} SKU · {prod.batchCount} layer
+                            </td>
+                            <td className="px-4 py-3 text-center font-mono tabular-nums">{prod.qty} pcs</td>
+                            <td className="px-4 py-3 text-right font-mono tabular-nums">{formatIDR(prodAvg)}</td>
+                            <td className="px-4 py-3 text-right font-mono text-emerald-600 tabular-nums">{formatIDR(prod.value)}</td>
+                          </tr>
+
+                          {/* Expanded SKUs inside Product */}
+                          {prodOpen &&
+                            prod.skuList.map((skuItem) => {
+                              const skuOpen = expandedSkus.has(skuItem.variantId);
+                              const skuAvg = skuItem.qty > 0 ? skuItem.value / skuItem.qty : 0;
+                              return (
+                                <Fragment key={skuItem.variantId}>
+                                  <tr
+                                    onClick={() => toggleSku(skuItem.variantId)}
+                                    className="bg-background hover:bg-muted/20 cursor-pointer"
+                                  >
+                                    <td className="pl-10 pr-4 py-2.5 text-left">
+                                      <div className="flex items-center gap-2">
+                                        {skuOpen ? <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" /> : <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />}
+                                        <span className="font-mono font-semibold text-foreground">{skuItem.sku}</span>
+                                        <span className="text-muted-foreground">
+                                          {skuItem.color}/{skuItem.size}
+                                        </span>
+                                      </div>
+                                    </td>
+                                    <td className="px-4 py-2.5 text-center text-muted-foreground">
+                                      {skuItem.layers.length} layer harga
+                                    </td>
+                                    <td className="px-4 py-2.5 text-center font-mono tabular-nums">{skuItem.qty} pcs</td>
+                                    <td className="px-4 py-2.5 text-right font-mono tabular-nums">{formatIDR(skuAvg)}</td>
+                                    <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums">{formatIDR(skuItem.value)}</td>
+                                  </tr>
+
+                                  {/* Expanded Cost Layers inside SKU (oldest on top) */}
+                                  {skuOpen &&
+                                    skuItem.layers.map((layer) => (
+                                      <tr key={layer.id} className="bg-muted/10 text-[11px] text-muted-foreground">
+                                        <td className="pl-16 pr-4 py-2 text-left">
+                                          <span className="font-mono text-foreground">{layer.batch_code}</span> · Masuk {formatDate(layer.received_at)} ({layer.source_type})
+                                        </td>
+                                        <td className="px-4 py-2 text-center">{layer.cost_basis}</td>
+                                        <td className="px-4 py-2 text-center font-mono text-foreground tabular-nums">{layer.remaining_qty} pcs</td>
+                                        <td className="px-4 py-2 text-right font-mono text-foreground tabular-nums">{formatIDR(layer.unit_cost)}</td>
+                                        <td className="px-4 py-2 text-right font-mono text-foreground tabular-nums">
+                                          {formatIDR(Number(layer.remaining_qty) * Number(layer.unit_cost))}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                </Fragment>
+                              );
+                            })}
+                        </Fragment>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
       )}
 
-      {/* Batch History */}
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-100">
-          <h2 className="text-sm font-semibold text-slate-900">
-            Inventory Batches (Layer Biaya Historis)
-          </h2>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
-              <tr>
-                <th className="text-left px-5 py-2.5">Kode Batch</th>
-                <th className="text-left px-5 py-2.5">SKU</th>
-                <th className="text-left px-5 py-2.5">Sumber / Basis</th>
-                <th className="text-right px-5 py-2.5">Awal</th>
-                <th className="text-right px-5 py-2.5">Sisa</th>
-                <th className="text-right px-5 py-2.5">Biaya / Unit</th>
-                <th className="text-right px-5 py-2.5">Sisa Nilai</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {batches.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-5 py-10 text-center text-slate-500">
-                    Belum ada inventory batch.
-                  </td>
-                </tr>
-              ) : (
-                batches.map((b) => (
-                  <tr key={b.id}>
-                    <td className="px-5 py-2.5 font-mono text-xs font-semibold">
-                      {b.batch_code}
-                    </td>
-                    <td className="px-5 py-2.5 font-mono text-xs">
-                      {b.product_variants?.sku ?? "-"}
-                    </td>
-                    <td className="px-5 py-2.5 text-xs text-slate-500">
-                      {b.source_type} · {b.cost_basis}
-                    </td>
-                    <td className="px-5 py-2.5 text-right font-mono text-xs">
-                      {b.initial_qty}
-                    </td>
-                    <td className="px-5 py-2.5 text-right font-mono text-xs font-semibold">
-                      {b.remaining_qty}
-                    </td>
-                    <td className="px-5 py-2.5 text-right font-mono text-xs">
-                      {formatIDR(b.unit_cost)}
-                    </td>
-                    <td className="px-5 py-2.5 text-right font-mono text-xs font-semibold text-emerald-700">
-                      {formatIDR(Number(b.remaining_qty) * Number(b.unit_cost))}
-                    </td>
-                  </tr>
-                ))
+      {/* Product HPP Detail + History + Update Modal */}
+      {detailProduct && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="bg-card text-card-foreground rounded-2xl border border-border shadow-xl w-full max-w-lg p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between border-b border-border pb-3">
+              <div>
+                <h3 className="text-base font-semibold">{detailProduct.name}</h3>
+                <p className="text-xs text-muted-foreground font-mono">
+                  {detailProduct.product_code} · {detailProduct.category}
+                </p>
+              </div>
+              <button type="button" onClick={() => setDetailProduct(null)}>
+                <X className="h-4 w-4 text-muted-foreground" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-muted/40 border border-border flex items-center justify-between">
+              <div>
+                <p className="text-xs text-muted-foreground">HPP Saat Ini (per Produk)</p>
+                <p className="text-xl font-bold font-mono text-emerald-600 mt-0.5">
+                  {selectedDetailHpp?.current ? formatIDR(selectedDetailHpp.current.unit_cost) : "Belum diinput"}
+                </p>
+              </div>
+              {selectedDetailHpp?.current && (
+                <span className="text-xs text-muted-foreground">
+                  v{selectedDetailHpp.current.version_no} · {formatDate(selectedDetailHpp.current.effective_date)}
+                </span>
               )}
-            </tbody>
-          </table>
+            </div>
+
+            {canManage && (
+              <form onSubmit={handleUpdateProductHpp} className="p-3.5 rounded-xl border border-border bg-background space-y-3 text-xs">
+                <p className="font-semibold">Update HPP Produk (1 Input Harga)</p>
+                {hppError && <p className="text-rose-600">{hppError}</p>}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    required
+                    min="0"
+                    placeholder="Price / HPP (Rp)"
+                    value={newHppPrice}
+                    onChange={(e) => setNewHppPrice(e.target.value)}
+                    className="h-9 rounded-lg border border-input bg-card px-3 text-sm"
+                  />
+                  <input
+                    placeholder="Catatan update (opsional)"
+                    value={newHppReason}
+                    onChange={(e) => setNewHppReason(e.target.value)}
+                    className="h-9 rounded-lg border border-input bg-card px-3 text-sm"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={hppSaving}
+                    className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-medium hover:opacity-90 disabled:opacity-50"
+                  >
+                    {hppSaving ? "Menyimpan..." : "Update HPP"}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="space-y-2 text-xs">
+              <p className="font-semibold flex items-center gap-1.5 text-muted-foreground">
+                <History className="h-3.5 w-3.5" /> Riwayat HPP ({selectedDetailHpp?.history.length ?? 0})
+              </p>
+              {!selectedDetailHpp || selectedDetailHpp.history.length === 0 ? (
+                <p className="text-muted-foreground">Belum ada riwayat perubahan HPP.</p>
+              ) : (
+                <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                  {selectedDetailHpp.history.map((h) => (
+                    <div key={h.id} className="flex items-center justify-between p-2.5 rounded-lg border border-border bg-muted/20">
+                      <div>
+                        <span className="font-semibold">v{h.version_no}</span> ·{" "}
+                        <span className="font-mono font-semibold">{formatIDR(h.unit_cost)}</span>
+                        <p className="text-[11px] text-muted-foreground">{h.change_reason}</p>
+                      </div>
+                      <span className="text-[11px] text-muted-foreground tabular-nums">
+                        {formatDate(h.effective_date)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

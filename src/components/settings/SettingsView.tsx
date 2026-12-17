@@ -359,14 +359,6 @@ export function SettingsView({
             </div>
             <div className="rounded-xl border border-border/70 bg-background/50 p-3.5">
               <p className="text-[11px] font-medium text-muted-foreground">
-                {t("profile.position")}
-              </p>
-              <p className="font-semibold text-foreground mt-0.5">
-                {profile.position_title || "—"}
-              </p>
-            </div>
-            <div className="rounded-xl border border-border/70 bg-background/50 p-3.5">
-              <p className="text-[11px] font-medium text-muted-foreground">
                 {t("profile.employeeCode")}
               </p>
               <p className="font-semibold text-foreground mt-0.5">

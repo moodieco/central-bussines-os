@@ -14,7 +14,9 @@ import {
   CheckSquare,
   ChevronRight,
   ClipboardList,
+  Factory,
   FileSpreadsheet,
+  FileText,
   GitCompareArrows,
   History,
   KeyRound,
@@ -25,6 +27,7 @@ import {
   LogOut,
   Menu,
   Package,
+  PackageCheck,
   PanelLeftClose,
   PanelLeftOpen,
   Printer,
@@ -37,7 +40,9 @@ import {
   ShoppingBag,
   SlidersHorizontal,
   Tags,
+  Truck,
   Users,
+  Wallet,
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -47,7 +52,8 @@ import {
   DEFAULT_PLATFORM_APPS,
   detectActiveApp,
   FINANCE_NAV_ITEMS,
-  SALES_NAV_ITEMS,
+  PAYROLL_NAV_ITEMS,
+  PRODUCTION_NAV_ITEMS,
   type AppNavItem,
 } from "@/lib/core/apps";
 import { cn } from "@/lib/utils";
@@ -89,6 +95,13 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   Building2,
   LayoutGrid,
   Settings,
+  Factory,
+  FileText,
+  Truck,
+  PackageCheck,
+  ShoppingBag,
+  GitCompareArrows,
+  Wallet,
 };
 
 const APP_BRANDING: Record<
@@ -136,16 +149,27 @@ const APP_BRANDING: Record<
       "bg-bento-violet/80 text-violet-900 dark:text-violet-200 border-violet-300/60 dark:border-violet-500/30",
     homeHref: "/control",
   },
-  sales: {
-    title: "Sales OS",
-    shortTitle: "Sales",
+  production: {
+    title: "Production OS",
+    shortTitle: "Production",
     subtitle: "Central Business OS",
-    icon: ShoppingBag,
+    icon: Factory,
     badgeClass:
       "bg-bento-coral text-rose-900 dark:text-rose-100 border border-rose-300/60 dark:border-rose-500/30",
     pillClass:
       "bg-bento-coral/80 text-rose-900 dark:text-rose-200 border-rose-300/60 dark:border-rose-500/30",
-    homeHref: "/sales",
+    homeHref: "/production",
+  },
+  payroll: {
+    title: "Payroll OS",
+    shortTitle: "Payroll",
+    subtitle: "Central Business OS",
+    icon: Wallet,
+    badgeClass:
+      "bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-100 border border-sky-300/60 dark:border-sky-500/30",
+    pillClass:
+      "bg-sky-100/80 text-sky-900 dark:text-sky-200 border-sky-300/60 dark:border-sky-500/30",
+    homeHref: "/payroll",
   },
 };
 
@@ -167,8 +191,40 @@ export function AppShell({
   const [collapsed, setCollapsed] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState("");
+  const [stickyApp, setStickyApp] = useState<AppKey | null>(null);
 
-  const activeApp = detectActiveApp(pathname);
+  useEffect(() => {
+    const validApps: AppKey[] = ["warehouse", "finance", "production", "payroll", "control"];
+    if (pathname.startsWith("/settings")) {
+      const sp = new URLSearchParams(window.location.search);
+      const qApp = sp.get("app") as AppKey | null;
+      if (qApp && validApps.includes(qApp)) {
+        setStickyApp(qApp);
+        try {
+          sessionStorage.setItem("cbos-active-app", qApp);
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      try {
+        const saved = sessionStorage.getItem("cbos-active-app") as AppKey | null;
+        if (saved && validApps.includes(saved)) setStickyApp(saved);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    const detected = detectActiveApp(pathname);
+    setStickyApp(detected);
+    try {
+      sessionStorage.setItem("cbos-active-app", detected);
+    } catch {
+      // ignore
+    }
+  }, [pathname]);
+
+  const activeApp = detectActiveApp(pathname, stickyApp);
   const brand = APP_BRANDING[activeApp];
   const BrandIcon = brand.icon;
 
@@ -189,18 +245,30 @@ export function AppShell({
       return profile.role === "owner";
     });
 
+  const navLabel = (rawLabel: string) => {
+    const translated = t(`nav.${rawLabel}`);
+    return translated === `nav.${rawLabel}` ? rawLabel : translated;
+  };
+  const groupLabel = (rawGroup: string) => {
+    const translated = t(`navGroups.${rawGroup}`);
+    return translated === `navGroups.${rawGroup}` ? rawGroup : translated;
+  };
+
   let navItems: AppNavItem[] = [];
   let groups: string[] = [];
 
   if (activeApp === "finance") {
     navItems = filterAppNav(FINANCE_NAV_ITEMS);
     groups = ["Overview", "Operations", "Costing & Valuation", "Accounting"];
+  } else if (activeApp === "payroll") {
+    navItems = filterAppNav(PAYROLL_NAV_ITEMS);
+    groups = ["Payroll"];
   } else if (activeApp === "control") {
     navItems = filterAppNav(CONTROL_NAV_ITEMS);
     groups = ["Core", "Access & Identity", "Platform", "Governance"];
-  } else if (activeApp === "sales") {
-    navItems = filterAppNav(SALES_NAV_ITEMS);
-    groups = ["Overview", "Operations", "Reporting"];
+  } else if (activeApp === "production") {
+    navItems = filterAppNav(PRODUCTION_NAV_ITEMS);
+    groups = ["Overview", "Raw Materials", "Production", "Management"];
   } else {
     navItems = filterAppNav(
       NAV_ITEMS.map((item) => ({
@@ -253,9 +321,14 @@ export function AppShell({
         list.push({ app: "finance", appLabel: "Finance", label: item.label, href: item.href, icon: item.icon });
       }
     }
-    if (allowedKeys.has("sales")) {
-      for (const item of filterAppNav(SALES_NAV_ITEMS)) {
-        list.push({ app: "sales", appLabel: "Sales", label: item.label, href: item.href, icon: item.icon });
+    if (allowedKeys.has("production")) {
+      for (const item of filterAppNav(PRODUCTION_NAV_ITEMS)) {
+        list.push({ app: "production", appLabel: "Production", label: item.label, href: item.href, icon: item.icon });
+      }
+    }
+    if (allowedKeys.has("payroll")) {
+      for (const item of filterAppNav(PAYROLL_NAV_ITEMS)) {
+        list.push({ app: "payroll", appLabel: "Payroll", label: item.label, href: item.href, icon: item.icon });
       }
     }
     if (allowedKeys.has("control")) {
@@ -348,14 +421,22 @@ export function AppShell({
               <div key={group}>
                 {!isMini && (
                   <p className="px-2.5 mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/80">
-                    {group}
+                    {groupLabel(group)}
                   </p>
                 )}
                 <div className="space-y-0.5">
                   {items.map((item) => {
                     const Icon = ICON_MAP[item.icon] ?? Boxes;
+                    const displayLabel = navLabel(item.label);
+                    const isInvParent =
+                      item.href === "/inventory" && pathname.startsWith("/inventory/adjustments");
+                    const isProdParent =
+                      item.href === "/products" && pathname.startsWith("/products/qr-labels");
+                    const isParentOnly = isInvParent || isProdParent;
                     const active = item.exact
                       ? pathname === item.href
+                      : isParentOnly
+                      ? true
                       : pathname === item.href ||
                         pathname.startsWith(`${item.href}/`);
 
@@ -363,18 +444,27 @@ export function AppShell({
                       <Link
                         key={item.href}
                         href={item.href}
-                        title={isMini ? item.label : undefined}
+                        title={isMini ? displayLabel : undefined}
                         onClick={() => setMobileOpen(false)}
                         className={cn(
-                          "flex items-center gap-2.5 rounded-xl text-[13px] font-medium transition-all duration-150",
+                          "flex items-center justify-between gap-2.5 rounded-xl text-[13px] font-medium transition-all duration-150",
                           isMini ? "justify-center px-2 py-2.5" : "px-3 py-2",
                           active
-                            ? "bg-sidebar-primary text-sidebar-primary-foreground shadow-sm"
+                            ? isParentOnly
+                              ? "bg-sidebar-primary/15 text-sidebar-primary border border-sidebar-primary/30"
+                              : "bg-sidebar-primary text-sidebar-primary-foreground shadow-sm"
                             : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                         )}
                       >
-                        <Icon className="h-4 w-4 shrink-0" />
-                        {!isMini && <span className="truncate">{item.label}</span>}
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <Icon className="h-4 w-4 shrink-0" />
+                          {!isMini && <span className="truncate">{displayLabel}</span>}
+                        </span>
+                        {!isMini && isParentOnly && (
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sidebar-primary/15 text-sidebar-primary">
+                            Parent
+                          </span>
+                        )}
                       </Link>
                     );
                   })}
@@ -446,13 +536,13 @@ export function AppShell({
                 )}
               >
                 <BrandIcon className="h-3.5 w-3.5" />
-                <span>{brand.shortTitle}</span>
+                <span className="hidden sm:inline">{brand.shortTitle}</span>
               </Link>
               {currentNavItem && (
                 <>
                   <ChevronRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                   <span className="font-medium text-foreground truncate">
-                    {currentNavItem.label}
+                    {navLabel(currentNavItem.label)}
                   </span>
                 </>
               )}
@@ -479,10 +569,11 @@ export function AppShell({
             </button>
 
             <ThemeToggle compact />
-            <AppLauncher apps={accessibleApps} activeApp={activeApp} />
+            <AppLauncher apps={accessibleApps} activeApp={activeApp} profile={profile} />
             <ProfileMenu
               profile={profile}
               email={platformContext?.email ?? null}
+              activeApp={activeApp}
               onLogout={handleLogout}
             />
           </div>
@@ -531,7 +622,7 @@ export function AppShell({
                     <span className="flex items-center gap-2.5 min-w-0">
                       <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
                       <span className="font-medium text-foreground truncate">
-                        {item.label}
+                        {navLabel(item.label)}
                       </span>
                     </span>
                     <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-muted text-muted-foreground shrink-0">

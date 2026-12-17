@@ -9,21 +9,29 @@ export interface AppNavItem {
   exact?: boolean;
 }
 
+export const CANONICAL_APP_ORDER: AppKey[] = [
+  "control",
+  "finance",
+  "payroll",
+  "production",
+  "warehouse",
+];
+
 export const DEFAULT_PLATFORM_APPS: PlatformApp[] = [
   {
-    key: "warehouse",
-    name: "Warehouse",
-    description: "Stok, produk & SKU, stock-in, outbound QR, dan QC",
-    base_path: "/",
-    icon: "Boxes",
-    color: "slate",
+    key: "control",
+    name: "Central Control",
+    description: "Manajemen karyawan, user, role, hak akses, dokumen, dan audit log",
+    base_path: "/control",
+    icon: "ShieldCheck",
+    color: "indigo",
     is_enabled: true,
     sort_order: 1,
   },
   {
     key: "finance",
     name: "Finance",
-    description: "Kas & bank, transaksi, piutang/hutang, HPP, valuasi, akuntansi",
+    description: "Kas & bank, transaksi, piutang/hutang, valuasi, biaya produksi, akuntansi",
     base_path: "/finance",
     icon: "Landmark",
     color: "emerald",
@@ -31,56 +39,119 @@ export const DEFAULT_PLATFORM_APPS: PlatformApp[] = [
     sort_order: 2,
   },
   {
-    key: "control",
-    name: "Central Control",
-    description: "Manajemen user, role, hak akses, organisasi, dan audit log",
-    base_path: "/control",
-    icon: "ShieldCheck",
-    color: "indigo",
+    key: "payroll",
+    name: "Payroll",
+    description: "Performa sesi, gaji, insentif, dan pembayaran karyawan",
+    base_path: "/payroll",
+    icon: "Wallet",
+    color: "violet",
     is_enabled: true,
     sort_order: 3,
   },
   {
-    key: "sales",
-    name: "Sales",
-    description: "Transaksi penjualan, retur, rekonsiliasi outbound, dan analitik",
-    base_path: "/sales",
-    icon: "ShoppingBag",
+    key: "production",
+    name: "Production",
+    description: "Pembelian kain, inventori bahan baku, production order, vendor, dan Surat Jalan",
+    base_path: "/production",
+    icon: "Factory",
     color: "amber",
     is_enabled: true,
     sort_order: 4,
   },
+  {
+    key: "warehouse",
+    name: "Warehouse",
+    description: "Stok, produk & SKU, stock-in, stock-out, dan permintaan marketing",
+    base_path: "/",
+    icon: "Boxes",
+    color: "slate",
+    is_enabled: true,
+    sort_order: 5,
+  },
 ];
 
-export const SALES_NAV_ITEMS: AppNavItem[] = [
+export const PRODUCTION_NAV_ITEMS: AppNavItem[] = [
   {
-    label: "Sales Dashboard",
-    href: "/sales",
+    label: "Production Dashboard",
+    href: "/production",
     icon: "LayoutDashboard",
     group: "Overview",
-    requiredPermission: "sales.view",
+    requiredPermission: "production.view",
     exact: true,
   },
   {
-    label: "Sales Transactions",
-    href: "/sales/transactions",
+    label: "Fabric Procurement",
+    href: "/production/procurement",
     icon: "ShoppingBag",
-    group: "Operations",
-    requiredPermission: "sales.view",
+    group: "Raw Materials",
+    requiredPermission: "production.procurement.view",
   },
   {
-    label: "Sales vs Warehouse",
-    href: "/sales/reconciliation",
-    icon: "GitCompareArrows",
-    group: "Operations",
-    requiredPermission: "sales.reconciliation.view",
+    label: "Fabric Inventory",
+    href: "/production/fabrics",
+    icon: "Layers",
+    group: "Raw Materials",
+    requiredPermission: "production.view",
   },
   {
-    label: "Sales Analytics",
-    href: "/sales/analytics",
+    label: "Production Orders",
+    href: "/production/orders",
+    icon: "ClipboardList",
+    group: "Production",
+    requiredPermission: "production.view",
+  },
+  {
+    label: "Vendor",
+    href: "/production/vendors",
+    icon: "Users",
+    group: "Management",
+    requiredPermission: "production.view",
+  },
+  {
+    label: "Daily Report",
+    href: "/production/reports",
     icon: "BarChart3",
-    group: "Reporting",
-    requiredPermission: "sales.reports.view",
+    group: "Management",
+    requiredPermission: "production.view",
+  },
+];
+
+export const PAYROLL_NAV_ITEMS: AppNavItem[] = [
+  {
+    label: "Dashboard",
+    href: "/payroll",
+    icon: "LayoutDashboard",
+    group: "Payroll",
+    requiredPermission: "finance.payroll.view",
+    exact: true,
+  },
+  {
+    label: "Employee Performance",
+    href: "/payroll/performance",
+    icon: "TrendingUp",
+    group: "Payroll",
+    requiredPermission: "finance.payroll.performance.view",
+  },
+  {
+    label: "Payroll",
+    href: "/payroll/payouts",
+    icon: "Wallet",
+    group: "Payroll",
+    requiredPermission: "finance.payroll.view",
+  },
+  {
+    label: "Incentive Rules",
+    href: "/payroll/incentives",
+    icon: "Tags",
+    group: "Payroll",
+    requiredPermission: "finance.payroll.bonus.manage",
+  },
+  {
+    label: "Daily Report",
+    href: "/payroll/reports",
+    icon: "BarChart3",
+    group: "Payroll",
+    requiredPermission: "finance.payroll.view",
   },
 ];
 
@@ -122,23 +193,16 @@ export const FINANCE_NAV_ITEMS: AppNavItem[] = [
     requiredPermission: "finance:read",
   },
   {
-    label: "Payroll & Gaji",
-    href: "/finance/payroll",
-    icon: "Users",
-    group: "Operations",
-    requiredPermission: "finance:read",
-  },
-  {
-    label: "Cost & HPP",
-    href: "/finance/hpp",
-    icon: "Tags",
+    label: "Inventory Valuation",
+    href: "/finance/valuation",
+    icon: "Layers",
     group: "Costing & Valuation",
     requiredPermission: "finance:read",
   },
   {
-    label: "Inventory Valuation",
-    href: "/finance/valuation",
-    icon: "Layers",
+    label: "Production Costs",
+    href: "/finance/production-costs",
+    icon: "Factory",
     group: "Costing & Valuation",
     requiredPermission: "finance:read",
   },
@@ -160,11 +224,18 @@ export const FINANCE_NAV_ITEMS: AppNavItem[] = [
 
 export const CONTROL_NAV_ITEMS: AppNavItem[] = [
   {
-    label: "Control Overview",
+    label: "Overview",
     href: "/control",
     icon: "LayoutDashboard",
     group: "Core",
     exact: true,
+  },
+  {
+    label: "Employee Master",
+    href: "/control/employees",
+    icon: "Users",
+    group: "Access & Identity",
+    requiredPermission: "users:manage",
   },
   {
     label: "User Management",
@@ -181,18 +252,18 @@ export const CONTROL_NAV_ITEMS: AppNavItem[] = [
     requiredPermission: "roles:manage",
   },
   {
-    label: "Organization",
-    href: "/control/organization",
-    icon: "Building2",
-    group: "Platform",
-    requiredPermission: "org:manage",
+    label: "Daily Report",
+    href: "/control/reports",
+    icon: "BarChart3",
+    group: "Governance",
+    requiredPermission: "audit:read",
   },
   {
-    label: "App Management",
-    href: "/control/apps",
-    icon: "LayoutGrid",
-    group: "Platform",
-    requiredPermission: "apps:manage",
+    label: "Pengaturan Dokumen",
+    href: "/control/documents",
+    icon: "FileText",
+    group: "Governance",
+    requiredPermission: "settings:manage",
   },
   {
     label: "Audit Logs",
@@ -210,10 +281,12 @@ export const CONTROL_NAV_ITEMS: AppNavItem[] = [
   },
 ];
 
-export function detectActiveApp(pathname: string): AppKey {
+export function detectActiveApp(pathname: string, fallbackApp?: AppKey | null): AppKey {
   if (pathname.startsWith("/finance")) return "finance";
+  if (pathname.startsWith("/payroll")) return "payroll";
   if (pathname.startsWith("/control")) return "control";
-  if (pathname.startsWith("/sales")) return "sales";
+  if (pathname.startsWith("/production")) return "production";
+  if (pathname.startsWith("/settings") && fallbackApp) return fallbackApp;
   return "warehouse";
 }
 
@@ -232,7 +305,6 @@ export const ALL_PERMISSION_GROUPS: {
       { key: "outbound:scan", label: "Stock Out & Scan", description: "Scan QR & stock out manual" },
       { key: "qr:print", label: "QR Print", description: "Cetak label QR" },
       { key: "transactions:read", label: "Transactions Read", description: "Lihat mutasi & adjustment" },
-      { key: "finishing:manage", label: "Finishing & QC", description: "Kelola batch finishing" },
       { key: "requests:create", label: "Marketing Requests", description: "Buat permintaan marketing" },
       { key: "reports:read", label: "Warehouse Reports", description: "Lihat laporan harian gudang" },
     ],
@@ -246,19 +318,47 @@ export const ALL_PERMISSION_GROUPS: {
       { key: "finance:approve", label: "Finance Approve", description: "Setujui transaksi & rekonsiliasi" },
       { key: "hpp:manage", label: "Cost & HPP Manage", description: "Input & kelola versi HPP & batch" },
       { key: "accounting:post", label: "Accounting Post", description: "Posting jurnal & tutup periode" },
+      { key: "finance.prive.manage", label: "Prive & Tambah Modal", description: "Catat & lihat transaksi Prive / Tambah Modal" },
+      { key: "finance.sensitive.view", label: "Lihat Nominal Sensitif (Sensor)", description: "Buka sensor transaksi Prive / sensitif di daftar transaksi" },
     ],
   },
   {
-    appKey: "sales",
-    appLabel: "Sales",
+    appKey: "payroll",
+    appLabel: "Payroll",
     permissions: [
-      { key: "sales.view", label: "Sales View", description: "Lihat dashboard & transaksi penjualan" },
-      { key: "sales.transaction.create", label: "Create Sales", description: "Buat order penjualan baru" },
-      { key: "sales.transaction.edit", label: "Edit Sales", description: "Edit transaksi penjualan" },
-      { key: "sales.transaction.cancel", label: "Cancel / Return Sales", description: "Batalkan order & proses retur" },
-      { key: "sales.discount.manage", label: "Manage Discounts", description: "Atur diskon penjualan" },
-      { key: "sales.reports.view", label: "Sales Analytics", description: "Lihat laporan & analitik penjualan" },
-      { key: "sales.reconciliation.view", label: "Sales vs Warehouse", description: "Lihat dashboard rekonsiliasi outbound" },
+      { key: "finance.payroll.view", label: "Payroll View", description: "Lihat dashboard & periode payroll" },
+      { key: "finance.payroll.create", label: "Payroll Create", description: "Buat periode & entri payroll" },
+      { key: "finance.payroll.edit", label: "Payroll Edit", description: "Edit sesi kerja & data payroll" },
+      { key: "finance.payroll.calculate", label: "Payroll Calculate", description: "Jalankan kalkulasi payroll" },
+      { key: "finance.payroll.approve", label: "Payroll Approve", description: "Approve periode payroll" },
+      { key: "finance.payroll.pay", label: "Payroll Pay", description: "Proses pembayaran payroll" },
+      { key: "finance.payroll.reverse", label: "Payroll Reverse", description: "Reverse/koreksi payroll" },
+      { key: "finance.payroll.salary.manage", label: "Salary Settings", description: "Kelola tarif gaji & overtime" },
+      { key: "finance.payroll.bonus.manage", label: "Bonus Rule Builder", description: "Kelola skema & tabel bonus" },
+      { key: "finance.payroll.performance.view", label: "Performance View", description: "Lihat rekap performa & sesi kerja" },
+      { key: "finance.payroll.export", label: "Payroll Export", description: "Export laporan payroll & performa" },
+    ],
+  },
+  {
+    appKey: "production",
+    appLabel: "Production",
+    permissions: [
+      { key: "production.view", label: "Production View", description: "Lihat dashboard & data produksi" },
+      { key: "production.order.create", label: "Create Production Order", description: "Buat Production Order baru" },
+      { key: "production.order.edit", label: "Edit Production Order", description: "Edit Production Order" },
+      { key: "production.order.approve", label: "Approve Production Order", description: "Setujui Production Order" },
+      { key: "production.procurement.view", label: "Procurement View", description: "Lihat pembelian kain" },
+      { key: "production.procurement.create", label: "Procurement Create", description: "Buat & terima pembelian kain" },
+      { key: "production.vendor.manage", label: "Vendor Manage", description: "Kelola direktori vendor penjahit" },
+      { key: "production.dispatch.create", label: "Dispatch Create", description: "Kirim kain ke vendor" },
+      { key: "production.dispatch.approve", label: "Dispatch Approve", description: "Setujui pengiriman ke vendor" },
+      { key: "production.tracking.view", label: "Tracking View", description: "Lihat progres & timeline produksi" },
+      { key: "production.receiving.create", label: "Receiving Create", description: "Catat penerimaan barang jadi" },
+      { key: "production.receiving.approve", label: "Receiving Approve", description: "Finalisasi penerimaan ke Warehouse" },
+      { key: "production.delivery_order.create", label: "Surat Jalan Create", description: "Buat & kelola Surat Jalan" },
+      { key: "production.delivery_order.print", label: "Surat Jalan Print", description: "Preview & cetak Surat Jalan" },
+      { key: "production.cost.view", label: "Production Cost View", description: "Lihat biaya produksi & HPP" },
+      { key: "production.reports.view", label: "Production Reports", description: "Lihat laporan produksi" },
     ],
   },
   {

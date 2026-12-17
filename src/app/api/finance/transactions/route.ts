@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getUserPlatformContext } from "@/lib/core/context";
 import { recordAuditLog } from "@/lib/core/audit";
+import { adjustFinanceAccountBalance } from "@/lib/finance/accounts";
 
 const createTxSchema = z.object({
   idempotency_key: z.string().min(6).optional(),
@@ -11,8 +12,11 @@ const createTxSchema = z.object({
     "expense",
     "transfer",
     "refund",
+    "capital_injection",
+    "prive",
     "supplier_payment",
     "customer_receipt",
+    "reconciliation",
   ]),
   account_id: z.string().uuid(),
   destination_account_id: z.string().uuid().optional().nullable(),
@@ -24,12 +28,30 @@ const createTxSchema = z.object({
   attachment_name: z.string().trim().max(200).optional().nullable(),
   attachment_url: z.string().trim().max(500).optional().nullable(),
   auto_approve: z.boolean().optional(),
+  is_censored: z.boolean().optional(),
 });
 
 const approveTxSchema = z.object({
   id: z.string().uuid(),
   action: z.enum(["approve", "reject"]),
 });
+
+function isInflowType(type: string, category?: string | null, desc?: string | null) {
+  if (type === "income" || type === "customer_receipt" || type === "capital_injection") return true;
+  if (type === "reconciliation") {
+    return Boolean(desc?.includes("(+)") || category?.toLowerCase().includes("tambah"));
+  }
+  return false;
+}
+
+function isOutflowType(type: string) {
+  return (
+    type === "expense" ||
+    type === "refund" ||
+    type === "supplier_payment" ||
+    type === "prive"
+  );
+}
 
 async function applyTransactionBalance(
   admin: ReturnType<typeof createAdminClient>,
@@ -38,52 +60,56 @@ async function applyTransactionBalance(
     account_id: string;
     destination_account_id: string | null;
     amount: number;
+    category?: string | null;
+    description?: string | null;
   }
-) {
-  const { data: src } = await admin
-    .from("finance_accounts")
-    .select("id, current_balance")
-    .eq("id", tx.account_id)
-    .single();
-
-  if (!src) throw new Error("Akun sumber tidak ditemukan");
-
+): Promise<{ ok: true } | { ok: false; error: string }> {
   const amount = Number(tx.amount);
-  const srcBal = Number(src.current_balance);
 
-  if (tx.type === "income" || tx.type === "customer_receipt") {
-    await admin
-      .from("finance_accounts")
-      .update({ current_balance: srcBal + amount, updated_at: new Date().toISOString() })
-      .eq("id", src.id);
-  } else if (
-    tx.type === "expense" ||
-    tx.type === "refund" ||
-    tx.type === "supplier_payment"
-  ) {
-    await admin
-      .from("finance_accounts")
-      .update({ current_balance: srcBal - amount, updated_at: new Date().toISOString() })
-      .eq("id", src.id);
-  } else if (tx.type === "transfer" && tx.destination_account_id) {
-    const { data: dst } = await admin
-      .from("finance_accounts")
-      .select("id, current_balance")
-      .eq("id", tx.destination_account_id)
-      .single();
-    if (!dst) throw new Error("Akun tujuan tidak ditemukan");
-    await admin
-      .from("finance_accounts")
-      .update({ current_balance: srcBal - amount, updated_at: new Date().toISOString() })
-      .eq("id", src.id);
-    await admin
-      .from("finance_accounts")
-      .update({
-        current_balance: Number(dst.current_balance) + amount,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", dst.id);
+  if (isInflowType(tx.type, tx.category, tx.description)) {
+    const res = await adjustFinanceAccountBalance({
+      admin,
+      accountId: tx.account_id,
+      delta: amount,
+    });
+    return res.ok ? { ok: true } : res;
   }
+
+  if (isOutflowType(tx.type)) {
+    const res = await adjustFinanceAccountBalance({
+      admin,
+      accountId: tx.account_id,
+      delta: -amount,
+    });
+    return res.ok ? { ok: true } : res;
+  }
+
+  if (tx.type === "transfer" && tx.destination_account_id) {
+    const debitRes = await adjustFinanceAccountBalance({
+      admin,
+      accountId: tx.account_id,
+      delta: -amount,
+    });
+    if (!debitRes.ok) return debitRes;
+
+    const creditRes = await adjustFinanceAccountBalance({
+      admin,
+      accountId: tx.destination_account_id,
+      delta: amount,
+    });
+    if (!creditRes.ok) {
+      // Compensate source account if destination failed
+      await adjustFinanceAccountBalance({
+        admin,
+        accountId: tx.account_id,
+        delta: amount,
+      });
+      return creditRes;
+    }
+    return { ok: true };
+  }
+
+  return { ok: true };
 }
 
 export async function GET(request: Request) {
@@ -93,10 +119,22 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
+  const hasPayrollAccess =
+    ctx.accessibleApps.some((a) => a.key === "payroll") ||
+    ctx.permissions.includes("finance.payroll.view");
+  const canViewSensitive =
+    ctx.profile.role === "owner" ||
+    ctx.permissions.includes("finance.sensitive.view") ||
+    ctx.permissions.includes("finance.prive.manage");
+
   const { searchParams } = new URL(request.url);
   const page = Math.max(1, Number(searchParams.get("page")) || 1);
   const pageSize = Math.min(100, Math.max(10, Number(searchParams.get("pageSize")) || 50));
   const type = searchParams.get("type");
+  const accountId = searchParams.get("accountId");
+  const status = searchParams.get("status");
+  const dateFrom = searchParams.get("dateFrom");
+  const dateTo = searchParams.get("dateTo");
   const search = (searchParams.get("search") ?? "").trim();
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
@@ -105,7 +143,7 @@ export async function GET(request: Request) {
   let query = admin
     .from("finance_transactions")
     .select(
-      "id, transaction_code, type, account_id, destination_account_id, category, amount, transaction_date, counterparty_name, description, attachment_name, attachment_url, approval_status, created_at, account:finance_accounts!finance_transactions_account_id_fkey(name, code), dest:finance_accounts!finance_transactions_destination_account_id_fkey(name, code)",
+      "id, transaction_code, type, account_id, destination_account_id, category, amount, transaction_date, counterparty_name, description, attachment_name, attachment_url, approval_status, is_censored, created_at, account:finance_accounts!finance_transactions_account_id_fkey(name, code), dest:finance_accounts!finance_transactions_destination_account_id_fkey(name, code)",
       { count: "exact" }
     )
     .order("transaction_date", { ascending: false })
@@ -113,18 +151,82 @@ export async function GET(request: Request) {
     .range(from, to);
 
   if (type && type !== "ALL") query = query.eq("type", type);
+  if (accountId && accountId !== "ALL") {
+    query = query.or(`account_id.eq.${accountId},destination_account_id.eq.${accountId}`);
+  }
+  if (status && status !== "ALL") query = query.eq("approval_status", status);
+  if (dateFrom) query = query.gte("transaction_date", dateFrom);
+  if (dateTo) query = query.lte("transaction_date", dateTo);
   if (search) {
     query = query.or(
-      `transaction_code.ilike.%${search}%,category.ilike.%${search}%,counterparty_name.ilike.%${search}%`
+      `transaction_code.ilike.%${search}%,category.ilike.%${search}%,counterparty_name.ilike.%${search}%,description.ilike.%${search}%`
     );
   }
 
-  const { data, error, count } = await query;
+  let { data, error, count } = await query;
+
+  // Fallback if is_censored column isn't migrated yet
+  if (error && error.message.includes("is_censored")) {
+    let fbQuery = admin
+      .from("finance_transactions")
+      .select(
+        "id, transaction_code, type, account_id, destination_account_id, category, amount, transaction_date, counterparty_name, description, attachment_name, attachment_url, approval_status, created_at, account:finance_accounts!finance_transactions_account_id_fkey(name, code), dest:finance_accounts!finance_transactions_destination_account_id_fkey(name, code)",
+        { count: "exact" }
+      )
+      .order("transaction_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .range(from, to);
+    if (type && type !== "ALL") fbQuery = fbQuery.eq("type", type);
+    if (accountId && accountId !== "ALL") {
+      fbQuery = fbQuery.or(`account_id.eq.${accountId},destination_account_id.eq.${accountId}`);
+    }
+    if (status && status !== "ALL") fbQuery = fbQuery.eq("approval_status", status);
+    if (dateFrom) fbQuery = fbQuery.gte("transaction_date", dateFrom);
+    if (dateTo) fbQuery = fbQuery.lte("transaction_date", dateTo);
+    if (search) {
+      fbQuery = fbQuery.or(
+        `transaction_code.ilike.%${search}%,category.ilike.%${search}%,counterparty_name.ilike.%${search}%,description.ilike.%${search}%`
+      );
+    }
+    const fb = await fbQuery;
+    data = (fb.data ?? []).map((row) => ({ ...row, is_censored: false }));
+    error = fb.error;
+    count = fb.count;
+  }
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+  const sanitized = (data ?? []).map((t) => {
+    const isPayroll =
+      t.category?.toLowerCase() === "payroll" ||
+      t.transaction_code?.startsWith("PAY") ||
+      t.attachment_name?.startsWith("payroll_period:");
+    const isPriveOrSensitive =
+      t.type === "prive" ||
+      t.category?.toLowerCase() === "prive" ||
+      Boolean((t as { is_censored?: boolean }).is_censored) ||
+      Boolean(t.attachment_name?.startsWith("CENSORED:"));
+
+    const maskedByPayroll = isPayroll && !hasPayrollAccess;
+    const maskedBySensitive = isPriveOrSensitive && !canViewSensitive;
+    const masked = maskedByPayroll || maskedBySensitive;
+
+    return {
+      ...t,
+      amount: masked ? 0 : Number(t.amount),
+      is_censored: masked,
+      counterparty_name: masked ? "Tersensor" : t.counterparty_name,
+      description: masked
+        ? maskedByPayroll
+          ? "Detail penggajian tersensor (butuh akses Payroll)"
+          : "Nominal transaksi sensitif/Prive tersensor (butuh izin Buka Sensor)"
+        : t.description,
+    };
+  });
+
   return NextResponse.json({
-    transactions: data ?? [],
-    total: count ?? (data?.length ?? 0),
+    transactions: sanitized,
+    total: count ?? (sanitized.length ?? 0),
     page,
     pageSize,
   });
@@ -141,6 +243,17 @@ export async function POST(request: Request) {
   const parsed = createTxSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Data transaksi tidak valid" }, { status: 400 });
+  }
+
+  if (
+    (parsed.data.type === "prive" || parsed.data.type === "capital_injection") &&
+    ctx.profile.role !== "owner" &&
+    !ctx.permissions.includes("finance.prive.manage")
+  ) {
+    return NextResponse.json(
+      { error: "Akun Anda belum memiliki izin Prive & Tambah Modal." },
+      { status: 403 }
+    );
   }
 
   if (
@@ -171,39 +284,121 @@ export async function POST(request: Request) {
     Boolean(parsed.data.auto_approve) &&
     ctx.permissions.includes("finance:approve");
 
-  const code = `FIN-${Date.now().toString().slice(-8)}`;
-  const { data: tx, error } = await admin
-    .from("finance_transactions")
-    .insert({
-      transaction_code: code,
-      idempotency_key: parsed.data.idempotency_key ?? null,
+  // Validate & apply account balance BEFORE committing approved transaction (prevents negative balance)
+  if (canAutoApprove) {
+    const balResult = await applyTransactionBalance(admin, {
       type: parsed.data.type,
       account_id: parsed.data.account_id,
       destination_account_id: parsed.data.destination_account_id ?? null,
-      category: parsed.data.category,
       amount: parsed.data.amount,
-      transaction_date: parsed.data.transaction_date,
-      counterparty_name: parsed.data.counterparty_name ?? null,
-      description: parsed.data.description ?? null,
-      attachment_name: parsed.data.attachment_name ?? null,
-      attachment_url: parsed.data.attachment_url ?? null,
-      approval_status: canAutoApprove ? "approved" : "pending",
-      approved_by: canAutoApprove ? ctx.profile.id : null,
-      approved_at: canAutoApprove ? new Date().toISOString() : null,
-      created_by: ctx.profile.id,
-    })
+      category: parsed.data.category,
+      description: parsed.data.description,
+    });
+    if (!balResult.ok) {
+      return NextResponse.json({ error: balResult.error }, { status: 400 });
+    }
+  } else if (isOutflowType(parsed.data.type) || parsed.data.type === "transfer") {
+    const { data: src } = await admin
+      .from("finance_accounts")
+      .select("name, current_balance")
+      .eq("id", parsed.data.account_id)
+      .single();
+    if (!src) {
+      return NextResponse.json({ error: "Akun sumber tidak ditemukan" }, { status: 404 });
+    }
+    if (Number(src.current_balance) < parsed.data.amount - 0.01) {
+      return NextResponse.json(
+        {
+          error: `Saldo akun "${src.name}" tidak mencukupi (tersedia Rp ${Math.round(Number(src.current_balance)).toLocaleString("id-ID")}, diminta Rp ${Math.round(parsed.data.amount).toLocaleString("id-ID")}).`,
+        },
+        { status: 400 }
+      );
+    }
+  }
+
+  const prefix =
+    parsed.data.type === "prive"
+      ? "PRV"
+      : parsed.data.type === "capital_injection"
+      ? "MDL"
+      : "FIN";
+  const code = `${prefix}-${Date.now().toString().slice(-8)}`;
+  const shouldCensor =
+    Boolean(parsed.data.is_censored) || parsed.data.type === "prive";
+
+  const insertPayload: Record<string, unknown> = {
+    transaction_code: code,
+    idempotency_key: parsed.data.idempotency_key ?? null,
+    type: parsed.data.type,
+    account_id: parsed.data.account_id,
+    destination_account_id: parsed.data.destination_account_id ?? null,
+    category: parsed.data.category,
+    amount: parsed.data.amount,
+    transaction_date: parsed.data.transaction_date,
+    counterparty_name: parsed.data.counterparty_name ?? null,
+    description: parsed.data.description ?? null,
+    attachment_name: parsed.data.attachment_name ?? null,
+    attachment_url: parsed.data.attachment_url ?? null,
+    approval_status: canAutoApprove ? "approved" : "pending",
+    approved_by: canAutoApprove ? ctx.profile.id : null,
+    approved_at: canAutoApprove ? new Date().toISOString() : null,
+    created_by: ctx.profile.id,
+    is_censored: shouldCensor,
+  };
+
+  let { data: tx, error } = await admin
+    .from("finance_transactions")
+    .insert(insertPayload)
     .select("*")
     .single();
 
+  if (error && error.message.includes("is_censored")) {
+    const { is_censored: _ic, ...noCensor } = insertPayload;
+    if (shouldCensor) {
+      noCensor.attachment_name = `CENSORED:${parsed.data.attachment_name ?? parsed.data.type}`;
+    }
+    const retry = await admin.from("finance_transactions").insert(noCensor).select("*").single();
+    tx = retry.data;
+    error = retry.error;
+  }
+
+  if (
+    error &&
+    (error.message.includes("finance_transactions_type_check") ||
+      error.message.includes("check constraint"))
+  ) {
+    const { is_censored: _ic, ...compatPayload } = insertPayload;
+    compatPayload.type = parsed.data.type === "capital_injection" ? "income" : "expense";
+    compatPayload.category =
+      parsed.data.type === "prive"
+        ? "Prive"
+        : parsed.data.type === "capital_injection"
+        ? "Tambah Modal"
+        : parsed.data.category;
+    if (shouldCensor && !String(compatPayload.attachment_name ?? "").startsWith("CENSORED:")) {
+      compatPayload.attachment_name = `CENSORED:${parsed.data.attachment_name ?? parsed.data.type}`;
+    }
+    const retry = await admin.from("finance_transactions").insert(compatPayload).select("*").single();
+    tx = retry.data;
+    error = retry.error;
+  }
+
   if (error || !tx) {
+    // Rollback balance deduction if DB insert failed after auto-approve
+    if (canAutoApprove) {
+      if (isInflowType(parsed.data.type, parsed.data.category, parsed.data.description)) {
+        await adjustFinanceAccountBalance({ admin, accountId: parsed.data.account_id, delta: -parsed.data.amount });
+      } else if (isOutflowType(parsed.data.type)) {
+        await adjustFinanceAccountBalance({ admin, accountId: parsed.data.account_id, delta: parsed.data.amount });
+      } else if (parsed.data.type === "transfer" && parsed.data.destination_account_id) {
+        await adjustFinanceAccountBalance({ admin, accountId: parsed.data.destination_account_id, delta: -parsed.data.amount });
+        await adjustFinanceAccountBalance({ admin, accountId: parsed.data.account_id, delta: parsed.data.amount });
+      }
+    }
     return NextResponse.json(
       { error: error?.message ?? "Gagal menyimpan transaksi" },
       { status: 400 }
     );
-  }
-
-  if (canAutoApprove) {
-    await applyTransactionBalance(admin, tx);
   }
 
   await recordAuditLog({
@@ -214,7 +409,7 @@ export async function POST(request: Request) {
     entityId: tx.id,
     metadata: {
       code: tx.transaction_code,
-      type: tx.type,
+      type: parsed.data.type,
       amount: tx.amount,
       status: tx.approval_status,
     },
@@ -254,6 +449,14 @@ export async function PATCH(request: Request) {
   }
 
   const newStatus = parsed.data.action === "approve" ? "approved" : "rejected";
+
+  if (newStatus === "approved") {
+    const balResult = await applyTransactionBalance(admin, tx);
+    if (!balResult.ok) {
+      return NextResponse.json({ error: balResult.error }, { status: 400 });
+    }
+  }
+
   await admin
     .from("finance_transactions")
     .update({
@@ -263,10 +466,6 @@ export async function PATCH(request: Request) {
       updated_at: new Date().toISOString(),
     })
     .eq("id", tx.id);
-
-  if (newStatus === "approved") {
-    await applyTransactionBalance(admin, tx);
-  }
 
   await recordAuditLog({
     userId: ctx.profile.id,

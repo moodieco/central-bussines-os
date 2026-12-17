@@ -1,16 +1,23 @@
 export type UserRole =
   | "owner"
-  | "super_admin"
+  | "super_manager"
   | "admin"
+  | "finance"
+  | "manager_warehouse"
+  | "staff_warehouse"
+  | "manager_production"
+  | "staff_production"
+  | "marketer"
+  | "host_live"
+  // Legacy backward-compatibility aliases
+  | "super_admin"
   | "manager"
   | "supervisor"
   | "staff"
   | "warehouse"
-  | "finishing"
-  | "marketer"
-  | "host_live";
+  | "finishing";
 
-export type AppKey = "warehouse" | "finance" | "control" | "sales";
+export type AppKey = "warehouse" | "finance" | "production" | "payroll" | "control";
 
 export type Permission =
   // Warehouse permissions
@@ -29,14 +36,37 @@ export type Permission =
   | "finance:approve"
   | "hpp:manage"
   | "accounting:post"
-  // Sales permissions
-  | "sales.view"
-  | "sales.transaction.create"
-  | "sales.transaction.edit"
-  | "sales.transaction.cancel"
-  | "sales.discount.manage"
-  | "sales.reports.view"
-  | "sales.reconciliation.view"
+  | "finance.prive.manage"
+  | "finance.sensitive.view"
+  // Finance Payroll v2 permissions
+  | "finance.payroll.view"
+  | "finance.payroll.create"
+  | "finance.payroll.edit"
+  | "finance.payroll.calculate"
+  | "finance.payroll.approve"
+  | "finance.payroll.pay"
+  | "finance.payroll.reverse"
+  | "finance.payroll.salary.manage"
+  | "finance.payroll.bonus.manage"
+  | "finance.payroll.performance.view"
+  | "finance.payroll.export"
+  // Production permissions
+  | "production.view"
+  | "production.order.create"
+  | "production.order.edit"
+  | "production.order.approve"
+  | "production.procurement.view"
+  | "production.procurement.create"
+  | "production.vendor.manage"
+  | "production.dispatch.create"
+  | "production.dispatch.approve"
+  | "production.tracking.view"
+  | "production.receiving.create"
+  | "production.receiving.approve"
+  | "production.delivery_order.create"
+  | "production.delivery_order.print"
+  | "production.cost.view"
+  | "production.reports.view"
   // Central Control permissions
   | "users:manage"
   | "roles:manage"

@@ -9,6 +9,8 @@ import {
   Calendar,
   Filter,
   RotateCcw,
+  SlidersHorizontal,
+  TrendingDown,
   TrendingUp,
 } from "lucide-react";
 import {
@@ -19,6 +21,7 @@ import { motion, useReducedMotion } from "motion/react";
 import { AnimatedCountUp, CORBEL_EASING } from "@/components/motion/MotionPrimitives";
 import { BentoSegmentedBar } from "@/components/widgets/BentoCharts";
 import { usePreferences } from "@/components/providers/PreferencesProvider";
+import { DateInputDDMMYY } from "@/components/kit/confirm-dialog";
 
 type Granularity = "daily" | "weekly" | "monthly";
 
@@ -222,8 +225,21 @@ export function DashboardAnalytics() {
             </h2>
           </div>
 
-          {/* Granularity: Daily / Weekly / Monthly */}
-          <div className="flex items-center gap-1 bg-muted/80 p-1 rounded-xl border border-border/60">
+          {/* Granularity: Daily / Weekly / Monthly + Edit Widgets */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent("cbos-open-widget-editor", { detail: { appKey: "warehouse" } })
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border bg-card hover:bg-muted text-xs font-semibold text-foreground transition-colors"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Edit Widgets
+            </button>
+            <div className="flex items-center gap-1 bg-muted/80 p-1 rounded-xl border border-border/60">
             {(
               [
                 { key: "daily", label: "Daily" },
@@ -244,6 +260,7 @@ export function DashboardAnalytics() {
                 {g.label}
               </button>
             ))}
+            </div>
           </div>
         </div>
 
@@ -252,27 +269,21 @@ export function DashboardAnalytics() {
             <label className="block text-[11px] font-medium text-slate-500 mb-1">
               Dari Tanggal
             </label>
-            <div className="relative">
-              <input
-                type="date"
-                value={startDate}
-                max={endDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs"
-              />
-            </div>
+            <DateInputDDMMYY
+              value={startDate}
+              onChange={(v) => setStartDate(v && v <= endDate ? v : endDate)}
+              className="w-full h-8 text-xs"
+            />
           </div>
 
           <div>
             <label className="block text-[11px] font-medium text-slate-500 mb-1">
               Sampai Tanggal
             </label>
-            <input
-              type="date"
+            <DateInputDDMMYY
               value={endDate}
-              min={startDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs"
+              onChange={(v) => setEndDate(v && v >= startDate ? v : startDate)}
+              className="w-full h-8 text-xs"
             />
           </div>
 

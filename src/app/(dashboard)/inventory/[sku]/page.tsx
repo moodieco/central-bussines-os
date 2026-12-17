@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, Printer } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
-import { requireUserProfile } from "@/lib/auth/session";
+import { requireAppAccess } from "@/lib/core/context";
 import { QRCodeImage } from "@/components/qr/QRCodeImage";
 import { formatDateTime } from "@/lib/core/format";
 
@@ -11,7 +11,7 @@ export default async function InventoryDetailPage({
 }: {
   params: Promise<{ sku: string }>;
 }) {
-  await requireUserProfile();
+  await requireAppAccess("warehouse", "inventory:read");
   const { sku } = await params;
   const normalizedSku = decodeURIComponent(sku).trim().toUpperCase();
 

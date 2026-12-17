@@ -1,14 +1,9 @@
-import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { requireUserProfile } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/auth/rbac";
+import { requireAppAccess } from "@/lib/core/context";
 import { formatDate } from "@/lib/core/format";
 
 export default async function ReportsPage() {
-  const profile = await requireUserProfile();
-  if (!hasPermission(profile.role, "reports:read")) {
-    redirect("/");
-  }
+  await requireAppAccess("warehouse", "reports:read");
 
   const supabase = await createClient();
   const todayStart = new Date();

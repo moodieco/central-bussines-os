@@ -2,7 +2,7 @@ import Link from "next/link";
 import { QrCode } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { requireUserProfile } from "@/lib/auth/session";
+import { requireAppAccess } from "@/lib/core/context";
 import { ROLE_LABELS } from "@/lib/auth/rbac";
 import { DashboardAnalytics } from "@/components/dashboard/DashboardAnalytics";
 import { PageHeader } from "@/components/kit/page-header";
@@ -59,7 +59,8 @@ async function fetchWarehouseFallback(
 }
 
 export default async function OverviewPage() {
-  const profile = await requireUserProfile();
+  const ctx = await requireAppAccess("warehouse");
+  const profile = ctx.profile;
   const supabase = await createClient();
   const admin = createAdminClient();
 
@@ -148,6 +149,7 @@ export default async function OverviewPage() {
     adjRes,
     finishingRes,
     layoutRes,
+    cmtRes,
   ] = await Promise.all([
     supabase.rpc("get_dashboard_summary", {
       p_user_id: profile.id,
@@ -184,6 +186,11 @@ export default async function OverviewPage() {
       .eq("profile_id", profile.id)
       .eq("app_key", "warehouse")
       .maybeSingle(),
+    admin
+      .from("production_orders")
+      .select("id, in_production_qty, status, production_order_items ( product_name, target_qty, good_received_qty )")
+      .in("status", ["SENT_TO_VENDOR", "CMT_PENDING_VERIFY", "IN_PRODUCTION", "PARTIALLY_COMPLETED", "PARTIALLY_RECEIVED"])
+      .limit(100),
   ]);
 
   const summary = !rpcRes.error && rpcRes.data ? (rpcRes.data as DashboardSummary) : null;
@@ -280,6 +287,34 @@ export default async function OverviewPage() {
         0
       );
 
+  const cmtProductMap = new Map<
+    string,
+    { label: string; orderIds: Set<string>; orderedQty: number; receivedQty: number; remainingQty: number }
+  >();
+  if (!cmtRes.error) {
+    for (const po of cmtRes.data ?? []) {
+      for (const it of (po.production_order_items ?? []) as Array<{ product_name?: string; target_qty?: number; good_received_qty?: number }>) {
+        const ordered = Number(it.target_qty ?? 0);
+        const received = Number(it.good_received_qty ?? 0);
+        const activeQty = Math.max(0, ordered - received);
+        if (activeQty <= 0) continue;
+        const name = it.product_name ?? "Produk";
+        const cur = cmtProductMap.get(name) ?? {
+          label: name,
+          orderIds: new Set<string>(),
+          orderedQty: 0,
+          receivedQty: 0,
+          remainingQty: 0,
+        };
+        cur.orderIds.add(po.id);
+        cur.orderedQty += ordered;
+        cur.receivedQty += received;
+        cur.remainingQty += activeQty;
+        cmtProductMap.set(name, cur);
+      }
+    }
+  }
+
   const widgetData: WarehouseWidgetData = {
     totalInventory: summary?.total_inventory ?? totalInventory,
     activeSkuCount: summary?.active_sku_count ?? (variantsRes.data?.length ?? 0),
@@ -305,6 +340,16 @@ export default async function OverviewPage() {
       .sort((a, b) => b.units - a.units),
     topMovingProducts,
     slowMovingProducts,
+    topCmtProducts: Array.from(cmtProductMap.values())
+      .map((c) => ({
+        label: c.label,
+        qty: c.remainingQty,
+        orderCount: c.orderIds.size,
+        orderedQty: c.orderedQty,
+        receivedQty: c.receivedQty,
+        remainingQty: c.remainingQty,
+      }))
+      .sort((a, b) => b.remainingQty - a.remainingQty),
     lowStockItems: summary?.low_stock_items ?? lowStockFallback.slice(0, 8),
     recentMovements: summary?.recent_movements ?? [],
   };

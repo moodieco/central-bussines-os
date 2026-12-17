@@ -175,20 +175,12 @@ export default async function FinanceDashboardPage() {
           </Badge>
         }
         actions={
-          <>
-            <Link
-              href="/finance/hpp"
-              className={buttonVariants({ variant: "outline", size: "sm" })}
-            >
-              Kelola HPP
-            </Link>
-            <Link
-              href="/finance/transactions"
-              className={buttonVariants({ variant: "default", size: "sm" })}
-            >
-              + Catat Transaksi
-            </Link>
-          </>
+          <Link
+            href="/finance/transactions"
+            className={buttonVariants({ variant: "default", size: "sm" })}
+          >
+            + Catat Transaksi
+          </Link>
         }
       />
 

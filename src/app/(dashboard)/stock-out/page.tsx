@@ -1,15 +1,11 @@
-import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { requireUserProfile } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/auth/rbac";
+import { requireAppAccess } from "@/lib/core/context";
 import { StockOutModeWrapper } from "@/components/scanner/StockOutModeWrapper";
 import type { CachedSkuInfo } from "@/lib/scanner/scan-engine";
 
 export default async function StockOutPage() {
-  const profile = await requireUserProfile();
-  if (!hasPermission(profile.role, "outbound:scan")) {
-    redirect("/");
-  }
+  const ctx = await requireAppAccess("warehouse", "outbound:scan");
+  const profile = ctx.profile;
 
   const supabase = await createClient();
 

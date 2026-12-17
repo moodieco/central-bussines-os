@@ -6,18 +6,22 @@ export default async function ReceivablesPage() {
   const ctx = await requireAppAccess("finance", "finance:read");
   const admin = createAdminClient();
 
-  const [arRes, accRes] = await Promise.all([
+  const [arRes, accRes, profRes] = await Promise.all([
     admin
       .from("accounts_receivable")
       .select("*, ar_payments(*)")
       .order("due_date", { ascending: true }),
-    admin.from("finance_accounts").select("id, name").eq("is_active", true),
+    admin.from("finance_accounts").select("id, name, current_balance").eq("is_active", true).order("code"),
+    admin.from("profiles").select("id, full_name"),
   ]);
+
+  const profMap = new Map((profRes.data ?? []).map((p) => [p.id, p.full_name]));
 
   const items = (arRes.data ?? []).map((r) => ({
     id: r.id,
     code: r.invoice_code,
     party_name: r.customer_name,
+    user_name: (r.created_by ? profMap.get(r.created_by) : null) ?? "System",
     issue_date: r.issue_date,
     due_date: r.due_date,
     total_amount: r.total_amount,

@@ -90,7 +90,7 @@ export function QRLabelGenerator({
           <select
             value={selectedSku}
             onChange={(e) => setSelectedSku(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+            className="w-full h-9 rounded-lg border border-slate-300 px-3 text-sm bg-white"
           >
             {variants.length === 0 ? (
               <option value="">Belum ada SKU aktif</option>
@@ -116,7 +116,7 @@ export function QRLabelGenerator({
             onChange={(e) =>
               setQuantity(Math.min(200, Math.max(1, Number(e.target.value) || 1)))
             }
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="w-full h-9 rounded-lg border border-slate-300 px-3 text-sm"
           />
         </div>
 
@@ -129,7 +129,7 @@ export function QRLabelGenerator({
             onChange={(e) =>
               setLabelSize(e.target.value as "sm" | "md" | "lg")
             }
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+            className="w-full h-9 rounded-lg border border-slate-300 px-3 text-sm bg-white"
           >
             <option value="sm">Kecil (40×30 mm)</option>
             <option value="md">Standar (50×30 mm)</option>

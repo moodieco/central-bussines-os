@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
-import { getCurrentUserProfile } from "@/lib/auth/session";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { getUserPlatformContext } from "@/lib/core/context";
 import { formatDate } from "@/lib/core/format";
 
 type Granularity = "daily" | "weekly" | "monthly";
@@ -80,9 +80,12 @@ function generateEmptyBuckets(
 }
 
 export async function GET(request: Request) {
-  const profile = await getCurrentUserProfile();
-  if (!profile || !profile.is_active) {
+  const ctx = await getUserPlatformContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (!ctx.permissions.includes("inventory:read") && !ctx.permissions.includes("reports:read")) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
   const { searchParams } = new URL(request.url);
@@ -113,7 +116,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Format tanggal tidak valid" }, { status: 400 });
   }
 
-  const supabase = await createClient();
+  const supabase = createAdminClient();
 
   let movQuery = supabase
     .from("stock_movements")

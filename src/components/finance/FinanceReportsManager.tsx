@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Download, Printer } from "lucide-react";
-import { formatIDR } from "@/lib/core/format";
+import { formatDate, formatIDR, sanitizeCsvCell } from "@/lib/core/format";
 
 interface TxSummary {
   transaction_code: string;
@@ -115,7 +115,7 @@ export function FinanceReportsManager({
     }
 
     const csv = [headers, ...rows]
-      .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
+      .map((r) => r.map((c) => sanitizeCsvCell(c)).join(","))
       .join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -228,7 +228,7 @@ export function FinanceReportsManager({
               {transactions.map((t) => (
                 <tr key={t.transaction_code}>
                   <td className="px-5 py-2.5 font-mono text-xs">{t.transaction_code}</td>
-                  <td className="px-5 py-2.5 text-xs">{t.transaction_date}</td>
+                  <td className="px-5 py-2.5 text-xs whitespace-nowrap">{formatDate(t.transaction_date)}</td>
                   <td className="px-5 py-2.5 text-xs uppercase">{t.type}</td>
                   <td className="px-5 py-2.5 text-xs">{t.category}</td>
                   <td className="px-5 py-2.5 text-right font-mono text-xs">
@@ -299,7 +299,7 @@ export function FinanceReportsManager({
                   <td className="px-5 py-2.5 text-right font-mono text-xs font-semibold">
                     {formatIDR(h.unit_cost)}
                   </td>
-                  <td className="px-5 py-2.5 text-xs">{h.effective_date}</td>
+                  <td className="px-5 py-2.5 text-xs whitespace-nowrap">{formatDate(h.effective_date)}</td>
                   <td className="px-5 py-2.5 text-xs">{h.change_reason}</td>
                 </tr>
               ))}

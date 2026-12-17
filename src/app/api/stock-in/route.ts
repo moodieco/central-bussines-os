@@ -2,8 +2,6 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getCurrentUserProfile } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/auth/rbac";
 import { getUserPlatformContext } from "@/lib/core/context";
 import { recordBatchReceipt } from "@/lib/finance/costing";
 
@@ -64,19 +62,18 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const profile = await getCurrentUserProfile();
-  if (!profile || !profile.is_active) {
+  const [ctx, body] = await Promise.all([
+    getUserPlatformContext(),
+    request.json().catch(() => null),
+  ]);
+  if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const ctx = await getUserPlatformContext();
-  const canCreate = ctx
-    ? ctx.permissions.includes("stock_in:create")
-    : hasPermission(profile.role, "stock_in:create");
-  if (!canCreate) {
+  const profile = ctx.profile;
+  if (!ctx.permissions.includes("stock_in:create")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const body = await request.json().catch(() => null);
   const parsed = stockInSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -110,32 +107,8 @@ export async function POST(request: Request) {
     );
   }
 
-  // 2. Mandatory HPP validation before Stock-In
-  const { data: hppRows, error: hppErr } = await admin
-    .from("hpp_versions")
-    .select("variant_id, unit_cost")
-    .in("variant_id", variantIds)
-    .eq("approval_status", "approved")
-    .gt("unit_cost", 0);
-
-  if (!hppErr) {
-    const validHppIds = new Set((hppRows ?? []).map((h) => h.variant_id));
-    const missingSkus = (variantRows ?? [])
-      .filter((v) => !validHppIds.has(v.id))
-      .map((v) => v.sku);
-
-    if (missingSkus.length > 0 || validHppIds.size < variantIds.length) {
-      return NextResponse.json(
-        {
-          error:
-            "Stock cannot be added because this product does not have an HPP. Please enter the HPP in Finance first.",
-          missing_hpp_skus: missingSkus,
-        },
-        { status: 400 }
-      );
-    }
-  }
-
+  // 2. Stock-In is always permitted even when HPP has not been entered in Finance yet.
+  // Check whether product/variant HPP exists only for valuation receipt tracking.
   const referenceNo = generateReferenceNo();
   const supabase = await createClient();
 

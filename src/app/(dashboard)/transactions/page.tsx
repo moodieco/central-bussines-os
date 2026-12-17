@@ -1,31 +1,30 @@
-import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { requireUserProfile } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/auth/rbac";
+import { requireAppAccess } from "@/lib/core/context";
 import { PaginationBar } from "@/components/kit/pagination-bar";
 import {
   TransactionsTable,
   type TransactionRow,
 } from "@/components/transactions/TransactionsTable";
 
+export const dynamic = "force-dynamic";
+
 export default async function TransactionsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string }>;
+  searchParams: Promise<{ page?: string; type?: string; search?: string }>;
 }) {
-  const profile = await requireUserProfile();
-  if (!hasPermission(profile.role, "transactions:read")) {
-    redirect("/");
-  }
+  await requireAppAccess("warehouse", "transactions:read");
 
-  const { page: pageParam } = await searchParams;
+  const { page: pageParam, type: typeParam, search: searchParam } = await searchParams;
   const page = Math.max(1, Number(pageParam) || 1);
+  const typeFilter = (typeParam ?? "ALL").toUpperCase();
+  const searchQuery = (searchParam ?? "").trim();
   const pageSize = 50;
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
 
   const supabase = await createClient();
-  const { data, count } = await supabase
+  let query = supabase
     .from("stock_movements")
     .select(
       `
@@ -44,8 +43,16 @@ export default async function TransactionsPage({
     `,
       { count: "exact" }
     )
-    .order("created_at", { ascending: false })
-    .range(from, to);
+    .order("created_at", { ascending: false });
+
+  if (["IN", "OUT", "ADJUSTMENT"].includes(typeFilter)) {
+    query = query.eq("type", typeFilter);
+  }
+  if (searchQuery) {
+    query = query.or(`movement_code.ilike.%${searchQuery}%,notes.ilike.%${searchQuery}%`);
+  }
+
+  const { data, count } = await query.range(from, to);
 
   const rows: TransactionRow[] = (data ?? []).map((m) => {
     const pv = Array.isArray(m.product_variants)
@@ -79,15 +86,24 @@ export default async function TransactionsPage({
     };
   });
 
+  const extraParams = new URLSearchParams();
+  if (typeFilter && typeFilter !== "ALL") extraParams.set("type", typeFilter);
+  if (searchQuery) extraParams.set("search", searchQuery);
+  const qs = extraParams.toString();
+
   return (
     <div className="space-y-4">
-      <TransactionsTable rows={rows} />
+      <TransactionsTable
+        rows={rows}
+        initialType={typeFilter}
+        initialSearch={searchQuery}
+      />
       <div className="bg-card rounded-xl border border-border overflow-hidden">
         <PaginationBar
           page={page}
           pageSize={pageSize}
           total={count ?? rows.length}
-          basePath="/transactions"
+          basePath={qs ? `/transactions?${qs}` : "/transactions"}
         />
       </div>
     </div>

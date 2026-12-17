@@ -24,24 +24,48 @@ export default async function AppsSelectionPage() {
 
   // Fallback if no apps are configured
   if (accessibleApps.length === 0) {
-    redirect("/");
+    return (
+      <PreferencesProvider initialPreferences={initialPreferences}>
+        <main className="min-h-screen bg-page text-foreground flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-2xl border border-border bg-card p-6 text-center space-y-2 shadow-surface">
+            <h1 className="text-lg font-semibold text-foreground">Belum Ada Akses Aplikasi</h1>
+            <p className="text-sm text-muted-foreground">
+              Akun Anda belum memiliki akses aplikasi aktif. Hubungi Owner atau Admin Central Control.
+            </p>
+          </div>
+        </main>
+      </PreferencesProvider>
+    );
   }
 
   return (
     <PreferencesProvider initialPreferences={initialPreferences}>
       <main className="min-h-screen bg-page text-foreground flex items-center justify-center p-6 md:p-10">
-        <div className="w-full max-w-6xl mx-auto">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 items-stretch">
-            {accessibleApps.map((app, index) => (
-              <IconFolder
-                key={app.key}
-                appKey={app.key as AppKey}
-                name={app.name}
-                description={app.description}
-                href={app.base_path}
-                index={index}
-              />
-            ))}
+        <div className="w-full max-w-7xl mx-auto">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-5 items-stretch">
+            {accessibleApps.map((app, index) => {
+              const enDesc: Record<string, string> = {
+                control: "Employees, users, roles, permissions, devices, and audit logs",
+                finance: "Cash & bank, transactions, AR/AP, valuation, production costs, accounting",
+                payroll: "Session performance, salaries, incentives, and employee payouts",
+                production: "Fabric procurement, fabric inventory, production orders, vendors, Surat Jalan",
+                warehouse: "Stock, products & SKUs, stock-in, stock-out, and marketing requests",
+              };
+              const desc =
+                initialPreferences.language === "en"
+                  ? enDesc[app.key] ?? app.description
+                  : app.description;
+              return (
+                <IconFolder
+                  key={app.key}
+                  appKey={app.key as AppKey}
+                  name={app.name}
+                  description={desc}
+                  href={app.base_path}
+                  index={index}
+                />
+              );
+            })}
           </div>
         </div>
       </main>

@@ -117,7 +117,7 @@ export const CONTROL_WIDGET_DEFINITIONS: WidgetDefinition[] = [
     appKey: "control",
     title: "Organization Overview",
     category: "Governance",
-    description: "Jumlah role aktif, cabang, dan aplikasi terhubung",
+    description: "Jumlah role aktif dan aplikasi terhubung",
     defaultW: 4,
     defaultH: 2,
     minW: 2,
@@ -319,16 +319,10 @@ export function ControlWidgetBoard({
                     <KeyRound className="h-4 w-4" />
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-2 text-xs">
+                <div className="grid grid-cols-2 gap-2 text-xs">
                   <div className="rounded-xl bg-muted/40 px-2.5 py-2">
                     <span className="text-[10px] text-muted-foreground block">Roles</span>
                     <span className="text-base font-bold tabular-nums">{data.totalRoles}</span>
-                  </div>
-                  <div className="rounded-xl bg-muted/40 px-2.5 py-2">
-                    <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                      <Building2 className="h-2.5 w-2.5" /> Cabang
-                    </span>
-                    <span className="text-base font-bold tabular-nums">{data.totalBranches}</span>
                   </div>
                   <div className="rounded-xl bg-muted/40 px-2.5 py-2">
                     <span className="text-[10px] text-muted-foreground flex items-center gap-1">

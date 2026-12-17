@@ -5,7 +5,7 @@ import { getUserPlatformContext } from "@/lib/core/context";
 import { packLayout } from "@/lib/widgets/types";
 
 const layoutSchema = z.object({
-  app_key: z.enum(["warehouse", "finance", "sales", "control"]),
+  app_key: z.enum(["warehouse", "finance", "production", "payroll", "control"]),
   layout: z.array(
     z.object({
       instanceId: z.string().min(1),
@@ -37,8 +37,9 @@ export async function GET(request: Request) {
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const { searchParams } = new URL(request.url);
-  const appKey = searchParams.get("app_key");
-  if (!appKey || !["warehouse", "finance", "sales", "control"].includes(appKey)) {
+  const rawAppKey = searchParams.get("app_key");
+  const appKey = rawAppKey === "sales" ? "production" : rawAppKey;
+  if (!appKey || !["warehouse", "finance", "production", "payroll", "control"].includes(appKey)) {
     return NextResponse.json({ error: "Invalid app_key" }, { status: 400 });
   }
 
@@ -49,6 +50,19 @@ export async function GET(request: Request) {
     .eq("profile_id", ctx.profile.id)
     .eq("app_key", appKey)
     .maybeSingle();
+
+  // Compatibility fallback: if production has no saved layout yet, check legacy 'sales' layout
+  if (!data && rawAppKey === "production") {
+    const { data: legacyData } = await admin
+      .from("dashboard_widget_layouts")
+      .select("layout, updated_at")
+      .eq("profile_id", ctx.profile.id)
+      .eq("app_key", "sales")
+      .maybeSingle();
+    if (legacyData && Array.isArray(legacyData.layout)) {
+      return NextResponse.json({ layout: legacyData.layout, persisted: true, migratedFrom: "sales" });
+    }
+  }
 
   if (error) {
     return NextResponse.json({ layout: null, persisted: false });

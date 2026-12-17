@@ -1,10 +1,10 @@
 import { createClient } from "@/lib/supabase/server";
-import { requireUserProfile } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/auth/rbac";
+import { requireAppAccess } from "@/lib/core/context";
 import { RequestsManager } from "@/components/requests/RequestsManager";
 
 export default async function RequestsPage() {
-  const profile = await requireUserProfile();
+  const ctx = await requireAppAccess("warehouse", "inventory:read");
+  const profile = ctx.profile;
   const supabase = await createClient();
 
   const [{ data: variantsData }, { data: reqData }] = await Promise.all([
@@ -66,11 +66,13 @@ export default async function RequestsPage() {
     <RequestsManager
       variants={variants}
       initialRequests={requests}
-      canCreate={hasPermission(profile.role, "requests:create")}
+      canCreate={ctx.permissions.includes("requests:create")}
       canManageStatus={
-        profile.role === "owner" ||
-        profile.role === "admin" ||
-        profile.role === "warehouse"
+        ctx.permissions.includes("stock_in:create") ||
+        ctx.permissions.includes("product:write") ||
+        ["owner", "super_manager", "super_admin", "admin", "manager_warehouse", "warehouse"].includes(
+          profile.role
+        )
       }
     />
   );

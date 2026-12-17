@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
-import { getCurrentUserProfile } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/auth/rbac";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { getUserPlatformContext } from "@/lib/core/context";
 
 const singleVariantFields = z.object({
   sku: z
@@ -42,12 +41,12 @@ const updateVariantSchema = z.object({
 });
 
 export async function GET() {
-  const profile = await getCurrentUserProfile();
-  if (!profile || !profile.is_active) {
+  const ctx = await getUserPlatformContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const supabase = await createClient();
+  const supabase = createAdminClient();
   const { data, error } = await supabase
     .from("product_variants")
     .select(
@@ -67,11 +66,11 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const profile = await getCurrentUserProfile();
-  if (!profile || !profile.is_active) {
+  const ctx = await getUserPlatformContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!hasPermission(profile.role, "product:write")) {
+  if (!ctx.permissions.includes("product:write")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -84,7 +83,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const supabase = await createClient();
+  const supabase = createAdminClient();
   const rows =
     "variants" in parsed.data
       ? parsed.data.variants.map((v) => ({
@@ -123,11 +122,11 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const profile = await getCurrentUserProfile();
-  if (!profile || !profile.is_active) {
+  const ctx = await getUserPlatformContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!hasPermission(profile.role, "product:write")) {
+  if (!ctx.permissions.includes("product:write")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -152,7 +151,7 @@ export async function PATCH(request: Request) {
   }
   if (fields.is_active !== undefined) updatePayload.is_active = fields.is_active;
 
-  const supabase = await createClient();
+  const supabase = createAdminClient();
   const { data, error } = await supabase
     .from("product_variants")
     .update(updatePayload)

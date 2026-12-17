@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
-import { requireUserProfile } from "@/lib/auth/session";
+import { requireAppAccess } from "@/lib/core/context";
 import { InventoryTable } from "@/components/inventory/InventoryTable";
 import { PaginationBar } from "@/components/kit/pagination-bar";
 import type { InventoryItem } from "@/types/domain";
@@ -9,7 +9,7 @@ export default async function InventoryPage({
 }: {
   searchParams: Promise<{ page?: string }>;
 }) {
-  await requireUserProfile();
+  await requireAppAccess("warehouse", "inventory:read");
   const { page: pageParam } = await searchParams;
   const page = Math.max(1, Number(pageParam) || 1);
   const pageSize = 50;

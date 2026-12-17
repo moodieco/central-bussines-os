@@ -5,7 +5,8 @@ export function formatIDR(value: number | string | null | undefined): string {
   const formatted = new Intl.NumberFormat("id-ID", {
     maximumFractionDigits: 0,
   }).format(Math.abs(safe));
-  return `${sign}Rp ${formatted}`;
+  // Use non-breaking space between Rp and digits so currency prefix never wraps onto its own line
+  return `${sign}Rp\u00A0${formatted}`;
 }
 
 /**
@@ -65,4 +66,16 @@ export function formatDateTime(
     const mm = String(date.getMinutes()).padStart(2, "0");
     return `${datePart} ${hh}:${mm}`;
   }
+}
+
+/**
+ * Neutralize spreadsheet CSV formula injection (=, +, -, @, tab, CR) on untrusted strings
+ * while keeping pure numeric strings intact.
+ */
+export function sanitizeCsvCell(value: unknown): string {
+  const raw = String(value ?? "");
+  const isPureNumber = /^-?\d+(\.\d+)?$/.test(raw.trim());
+  const neutralized =
+    !isPureNumber && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${neutralized.replace(/"/g, '""')}"`;
 }

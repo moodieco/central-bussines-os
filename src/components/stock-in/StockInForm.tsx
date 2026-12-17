@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowDownLeft, CheckCircle2, ExternalLink, Plus, Trash2 } from "lucide-react";
+import { ConfirmActionDialog } from "@/components/kit/confirm-dialog";
 import { formatDateTime, formatIDR } from "@/lib/core/format";
 
 interface VariantOption {
@@ -32,24 +33,29 @@ interface RecentStockIn {
 
 interface ItemRow {
   variant_id: string;
-  quantity: number;
+  quantity: string;
 }
 
 export function StockInForm({
   variants: initialVariants,
   recentTransactions: initialRecent,
+  canViewHpp = false,
+  forceManualMode = false,
 }: {
   variants: VariantOption[];
   recentTransactions: RecentStockIn[];
+  canViewHpp?: boolean;
+  forceManualMode?: boolean;
 }) {
   const [variants, setVariants] = useState<VariantOption[]>(initialVariants);
   const [recent, setRecent] = useState<RecentStockIn[]>(initialRecent);
   const [supplier, setSupplier] = useState("");
   const [notes, setNotes] = useState("");
   const [items, setItems] = useState<ItemRow[]>([
-    { variant_id: initialVariants[0]?.id ?? "", quantity: 1 },
+    { variant_id: "", quantity: "" },
   ]);
   const [submitting, setSubmitting] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successRef, setSuccessRef] = useState<string | null>(null);
 
@@ -146,25 +152,46 @@ export function StockInForm({
     }
   }
 
-  async function handleSubmit(e: React.FormEvent) {
+  function handleRequestSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setSuccessRef(null);
+
+    const validItems = items
+      .filter((i) => i.variant_id && Number(i.quantity) > 0)
+      .map((i) => ({ variant_id: i.variant_id, quantity: Number(i.quantity) }));
+    if (validItems.length === 0) {
+      setError("Pilih minimal 1 SKU dan masukkan jumlah masuk (> 0).");
+      return;
+    }
+
+    if (forceManualMode && notes.trim().length < 5) {
+      setError("Alasan Force Input Manual wajib diisi (minimal 5 karakter).");
+      return;
+    }
+
+    setConfirmOpen(true);
+  }
+
+  async function executeSubmit() {
+    setConfirmOpen(false);
     setSubmitting(true);
 
     try {
-      const validItems = items.filter((i) => i.variant_id && i.quantity > 0);
-      if (validItems.length === 0) {
-        setError("Pilih minimal 1 SKU dan masukkan jumlah masuk (> 0).");
-        return;
-      }
+      const validItems = items
+        .filter((i) => i.variant_id && Number(i.quantity) > 0)
+        .map((i) => ({ variant_id: i.variant_id, quantity: Number(i.quantity) }));
+
+      const finalNotes = forceManualMode
+        ? `[FORCE INPUT] ${notes.trim()}`
+        : notes.trim() || null;
 
       const res = await fetch("/api/stock-in", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           supplier_or_source: supplier || null,
-          notes: notes || null,
+          notes: finalNotes,
           items: validItems,
         }),
       });
@@ -178,7 +205,7 @@ export function StockInForm({
       setSuccessRef(json.result?.reference_no ?? "Berhasil");
       setSupplier("");
       setNotes("");
-      setItems([{ variant_id: variants[0]?.id ?? "", quantity: 1 }]);
+      setItems([{ variant_id: "", quantity: "" }]);
       await refreshData();
     } finally {
       setSubmitting(false);
@@ -200,9 +227,18 @@ export function StockInForm({
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
         {/* Form Stock In */}
         <form
-          onSubmit={handleSubmit}
+          onSubmit={handleRequestSubmit}
           className="lg:col-span-3 bg-white rounded-xl border border-slate-200 p-6 space-y-5"
         >
+          {forceManualMode && (
+            <div className="rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>
+                Mode <strong>Force Input (Manual)</strong> aktif. Wajib cantumkan alasan penerimaan di luar alur Production Order.
+              </span>
+            </div>
+          )}
+
           {error && (
             <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
               {error}
@@ -229,7 +265,7 @@ export function StockInForm({
                 onClick={() =>
                   setItems([
                     ...items,
-                    { variant_id: variants[0]?.id ?? "", quantity: 1 },
+                    { variant_id: "", quantity: "" },
                   ])
                 }
                 className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 hover:text-slate-900"
@@ -241,8 +277,9 @@ export function StockInForm({
 
             {items.map((row, idx) => {
               const selected = variants.find((v) => v.id === row.variant_id);
+              const qtyNum = Number(row.quantity || 0);
               const projected =
-                (selected?.available_qty ?? 0) + (row.quantity || 0);
+                (selected?.available_qty ?? 0) + (Number.isFinite(qtyNum) ? qtyNum : 0);
 
               return (
                 <div
@@ -254,22 +291,18 @@ export function StockInForm({
                       required
                       value={row.variant_id}
                       onChange={(e) => {
-                        const next = [...items];
-                        next[idx].variant_id = e.target.value;
-                        setItems(next);
+                        const val = e.target.value;
+                        setItems((prev) => prev.map((r, i) => (i === idx ? { ...r, variant_id: val } : r)));
                       }}
                       className="sm:col-span-8 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                     >
-                      {variants.length === 0 ? (
-                        <option value="">Belum ada SKU aktif</option>
-                      ) : (
-                        variants.map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {v.sku} — {v.product_name} ({v.color}/{v.size}) ·
-                            Stok: {v.available_qty}
-                          </option>
-                        ))
-                      )}
+                      <option value="">{variants.length === 0 ? "Belum ada SKU aktif" : "Pilih SKU *"}</option>
+                      {variants.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.sku} — {v.product_name} ({v.color}/{v.size}) ·
+                          Stok: {v.available_qty}
+                        </option>
+                      ))}
                     </select>
 
                     <input
@@ -278,15 +311,11 @@ export function StockInForm({
                       required
                       value={row.quantity}
                       onChange={(e) => {
-                        const next = [...items];
-                        next[idx].quantity = Math.max(
-                          1,
-                          Number(e.target.value) || 1
-                        );
-                        setItems(next);
+                        const val = e.target.value;
+                        setItems((prev) => prev.map((r, i) => (i === idx ? { ...r, quantity: val } : r)));
                       }}
                       className="sm:col-span-3 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium"
-                      placeholder="Qty"
+                      placeholder="Qty (pcs) *"
                     />
 
                     {items.length > 1 && (
@@ -313,54 +342,34 @@ export function StockInForm({
                         <strong className="text-emerald-700">
                           {projected} pcs
                         </strong>
-                        {selected.has_hpp !== false && selected.latest_hpp ? (
+                        {canViewHpp && selected.has_hpp !== false && selected.latest_hpp ? (
                           <span className="ml-2 text-muted-foreground">
                             · HPP: <strong className="text-foreground">{formatIDR(selected.latest_hpp)}</strong>
                           </span>
                         ) : null}
                       </p>
                       {selected.has_hpp === false && (
-                        <Link
-                          href={`/finance/hpp?variantId=${selected.id}`}
-                          className="inline-flex items-center gap-1 font-medium text-destructive hover:underline"
-                        >
-                          <AlertTriangle className="h-3.5 w-3.5" />
-                          Belum ada HPP · Input di Finance
-                          <ExternalLink className="h-3 w-3" />
-                        </Link>
+                        canViewHpp ? (
+                          <Link
+                            href="/finance/valuation?tab=hpp"
+                            className="inline-flex items-center gap-1 font-medium text-amber-600 hover:underline"
+                          >
+                            <AlertTriangle className="h-3.5 w-3.5" />
+                            Belum ada HPP · Input di Finance
+                            <ExternalLink className="h-3 w-3" />
+                          </Link>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 font-medium text-amber-600">
+                            <AlertTriangle className="h-3.5 w-3.5" />
+                            Belum diinput · Lapor Admin
+                          </span>
+                        )
                       )}
                     </div>
                   )}
                 </div>
               );
             })}
-
-            {items.some((i) => {
-              const v = variants.find((x) => x.id === i.variant_id);
-              return v && v.has_hpp === false;
-            }) && (
-              <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-xs text-destructive space-y-1.5">
-                <p className="font-semibold flex items-center gap-1.5">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
-                  Stock cannot be added because this product does not have an HPP. Please enter the HPP in Finance first.
-                </p>
-                <div className="flex flex-wrap gap-2 pt-0.5">
-                  {items
-                    .map((i) => variants.find((x) => x.id === i.variant_id))
-                    .filter((v): v is VariantOption => Boolean(v && v.has_hpp === false))
-                    .map((v) => (
-                      <Link
-                        key={v.id}
-                        href={`/finance/hpp?variantId=${v.id}`}
-                        className="inline-flex items-center gap-1 rounded-md bg-background px-2 py-1 font-mono font-medium text-foreground border border-border hover:border-primary"
-                      >
-                        Input HPP {v.sku}
-                        <ExternalLink className="h-3 w-3" />
-                      </Link>
-                    ))}
-                </div>
-              </div>
-            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -378,11 +387,16 @@ export function StockInForm({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Catatan (opsional)
+                {forceManualMode ? "Alasan Force Input Manual *" : "Catatan (opsional)"}
               </label>
               <input
                 type="text"
-                placeholder="Batch produksi November"
+                required={forceManualMode}
+                placeholder={
+                  forceManualMode
+                    ? "Wajib jelaskan alasan tidak memakai Production Order..."
+                    : "Catatan barang masuk"
+                }
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -401,12 +415,12 @@ export function StockInForm({
         </form>
 
         {/* Recent Stock In History */}
-        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-5 space-y-4">
-          <h2 className="text-sm font-semibold text-slate-900">
+        <div className="lg:col-span-2 bg-card rounded-xl border-2 border-border p-5 space-y-4 shadow-sm">
+          <h2 className="text-sm font-semibold text-foreground border-b border-border pb-2.5">
             Riwayat Stock In Terbaru
           </h2>
           {recent.length === 0 ? (
-            <p className="text-sm text-slate-500">
+            <p className="text-sm text-muted-foreground">
               Belum ada transaksi barang masuk.
             </p>
           ) : (
@@ -414,7 +428,7 @@ export function StockInForm({
               {recent.map((tx) => (
                 <div
                   key={tx.id}
-                  className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 space-y-1.5"
+                  className="rounded-xl border border-border bg-muted/50 dark:bg-slate-800/80 p-3.5 space-y-1.5 shadow-2xs"
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-xs font-semibold text-slate-900">
@@ -447,6 +461,18 @@ export function StockInForm({
           )}
         </div>
       </div>
+
+      <ConfirmActionDialog
+        open={confirmOpen}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={executeSubmit}
+        loading={submitting}
+        title="Konfirmasi Stock In?"
+        description={`Tambahkan ${items
+          .filter((i) => i.variant_id && Number(i.quantity) > 0)
+          .reduce((s, i) => s + Number(i.quantity || 0), 0)} pcs ke stok gudang?`}
+        confirmLabel="Ya, Masukkan Stok"
+      />
     </div>
   );
 }

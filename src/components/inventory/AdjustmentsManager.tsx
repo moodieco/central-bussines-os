@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Plus, X } from "lucide-react";
+import { Check, Plus, Trash2, X } from "lucide-react";
+import { ConfirmActionDialog } from "@/components/kit/confirm-dialog";
 
 interface VariantOpt {
   id: string;
@@ -35,11 +36,14 @@ export function AdjustmentsManager({
 }) {
   const [rows, setRows] = useState<AdjustmentRow[]>(initialAdjustments);
   const [showModal, setShowModal] = useState(false);
-  const [variantId, setVariantId] = useState(variants[0]?.id ?? "");
-  const [physicalQty, setPhysicalQty] = useState(0);
+  const [adjRows, setAdjRows] = useState<Array<{ variant_id: string; physical_qty: string }>>([
+    { variant_id: variants[0]?.id ?? "", physical_qty: "" },
+  ]);
   const [reason, setReason] = useState("Selisih stock opname");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
+  const [confirmCreateOpen, setConfirmCreateOpen] = useState(false);
+  const [confirmResolveReq, setConfirmResolveReq] = useState<{ id: string; approve: boolean; code: string } | null>(null);
 
   async function refresh() {
     const res = await fetch("/api/adjustments");
@@ -95,22 +99,34 @@ export function AdjustmentsManager({
     }
   }
 
-  async function handleCreate(e: React.FormEvent) {
+  function requestCreate(e: React.FormEvent) {
     e.preventDefault();
+    const valid = adjRows.filter((r) => r.variant_id && r.physical_qty !== "");
+    if (valid.length === 0) return;
+    setConfirmCreateOpen(true);
+  }
+
+  async function executeCreate() {
+    const valid = adjRows.filter((r) => r.variant_id && r.physical_qty !== "");
+    if (valid.length === 0) return;
+    setConfirmCreateOpen(false);
     setSaving(true);
     try {
       const res = await fetch("/api/adjustments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          variant_id: variantId,
-          physical_qty: physicalQty,
+          items: valid.map((r) => ({
+            variant_id: r.variant_id,
+            physical_qty: Number(r.physical_qty),
+          })),
           reason,
           notes,
         }),
       });
       if (res.ok) {
         setShowModal(false);
+        setAdjRows([{ variant_id: variants[0]?.id ?? "", physical_qty: "" }]);
         setNotes("");
         await refresh();
       }
@@ -119,12 +135,17 @@ export function AdjustmentsManager({
     }
   }
 
-  async function handleResolve(id: string, approve: boolean) {
+  async function executeResolve() {
+    if (!confirmResolveReq) return;
+    const req = confirmResolveReq;
+    setConfirmResolveReq(null);
+    setSaving(true);
     const res = await fetch("/api/adjustments", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, approve }),
+      body: JSON.stringify({ id: req.id, approve: req.approve }),
     });
+    setSaving(false);
     if (res.ok) {
       await refresh();
     }
@@ -215,14 +236,14 @@ export function AdjustmentsManager({
                       {canApprove && r.status === "pending" && (
                         <>
                           <button
-                            onClick={() => handleResolve(r.id, true)}
+                            onClick={() => setConfirmResolveReq({ id: r.id, approve: true, code: r.adjustment_code })}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
                           >
                             <Check className="h-3 w-3" />
                             Approve
                           </button>
                           <button
-                            onClick={() => handleResolve(r.id, false)}
+                            onClick={() => setConfirmResolveReq({ id: r.id, approve: false, code: r.adjustment_code })}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-200 text-red-600 text-xs font-medium hover:bg-red-50"
                           >
                             Reject
@@ -240,7 +261,7 @@ export function AdjustmentsManager({
 
       {showModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-semibold text-slate-900">
                 Ajukan Stock Adjustment
@@ -249,35 +270,63 @@ export function AdjustmentsManager({
                 <X className="h-5 w-5 text-slate-400" />
               </button>
             </div>
-            <form onSubmit={handleCreate} className="space-y-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Pilih SKU
-                </label>
-                <select
-                  value={variantId}
-                  onChange={(e) => setVariantId(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                >
-                  {variants.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.sku} — {v.product_name} (Sistem: {v.available_qty})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Jumlah Fisik Aktual (pcs)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  required
-                  value={physicalQty}
-                  onChange={(e) => setPhysicalQty(Number(e.target.value))}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
+            <form onSubmit={requestCreate} className="space-y-3">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-slate-700">Daftar SKU &amp; Jumlah Fisik ({adjRows.length})</label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAdjRows((prev) => [
+                        ...prev,
+                        { variant_id: prev[prev.length - 1]?.variant_id ?? variants[0]?.id ?? "", physical_qty: "" },
+                      ])
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-medium hover:bg-slate-50"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Tambah
+                  </button>
+                </div>
+                {adjRows.map((row, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                    <select
+                      required
+                      value={row.variant_id}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setAdjRows((prev) => prev.map((r, i) => (i === idx ? { ...r, variant_id: val } : r)));
+                      }}
+                      className="col-span-8 h-9 rounded-lg border border-slate-300 px-2.5 text-xs bg-white"
+                    >
+                      {variants.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.sku} — {v.product_name} (Sistem: {v.available_qty})
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min={0}
+                      required
+                      placeholder="Jumlah"
+                      value={row.physical_qty}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setAdjRows((prev) => prev.map((r, i) => (i === idx ? { ...r, physical_qty: val } : r)));
+                      }}
+                      className={`${adjRows.length > 1 ? "col-span-3" : "col-span-4"} h-9 rounded-lg border border-slate-300 px-2.5 text-xs`}
+                    />
+                    {adjRows.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setAdjRows((prev) => prev.filter((_, i) => i !== idx))}
+                        className="col-span-1 text-red-500 flex justify-center"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -325,6 +374,34 @@ export function AdjustmentsManager({
           </div>
         </div>
       )}
+      <ConfirmActionDialog
+        open={confirmCreateOpen}
+        onCancel={() => setConfirmCreateOpen(false)}
+        onConfirm={executeCreate}
+        loading={saving}
+        title="Ajukan Stock Adjustment?"
+        description={`Kirim ${adjRows.filter((r) => r.variant_id && r.physical_qty !== "").length} item opname dengan alasan "${reason}"?`}
+        confirmLabel="Ya, Ajukan"
+      />
+
+      <ConfirmActionDialog
+        open={Boolean(confirmResolveReq)}
+        onCancel={() => setConfirmResolveReq(null)}
+        onConfirm={executeResolve}
+        loading={saving}
+        destructive={!confirmResolveReq?.approve}
+        title={
+          confirmResolveReq?.approve
+            ? `Approve Adjustment ${confirmResolveReq.code}?`
+            : `Reject Adjustment ${confirmResolveReq?.code ?? ""}?`
+        }
+        description={
+          confirmResolveReq?.approve
+            ? "Stok varian akan disesuaikan mengikuti jumlah fisik hasil opname."
+            : "Pengajuan adjustment akan ditolak dan stok tidak berubah."
+        }
+        confirmLabel={confirmResolveReq?.approve ? "Ya, Approve" : "Ya, Reject"}
+      />
     </div>
   );
 }

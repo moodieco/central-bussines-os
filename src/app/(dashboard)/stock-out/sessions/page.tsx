@@ -1,16 +1,11 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
-import { requireUserProfile } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/auth/rbac";
+import { requireAppAccess } from "@/lib/core/context";
 import { formatDateTime } from "@/lib/core/format";
 
 export default async function OutboundSessionsPage() {
-  const profile = await requireUserProfile();
-  if (!hasPermission(profile.role, "outbound:scan")) {
-    redirect("/");
-  }
+  await requireAppAccess("warehouse", "outbound:scan");
 
   const supabase = await createClient();
   const { data: sessions } = await supabase

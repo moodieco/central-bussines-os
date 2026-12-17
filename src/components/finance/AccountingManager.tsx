@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { BookOpen, Lock, Plus, RotateCcw, X } from "lucide-react";
-import { formatIDR } from "@/lib/core/format";
+import { ConfirmActionDialog, DateInputDDMMYY } from "@/components/kit/confirm-dialog";
+import { formatDate, formatIDR } from "@/lib/core/format";
 
 interface CoaAccount {
   id: string;
@@ -80,6 +81,7 @@ export function AccountingManager({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmJournalOpen, setConfirmJournalOpen] = useState(false);
 
   const sumDebit = lines.reduce((s, l) => s + (Number(l.debit) || 0), 0);
   const sumCredit = lines.reduce((s, l) => s + (Number(l.credit) || 0), 0);
@@ -122,8 +124,14 @@ export function AccountingManager({
       .filter((r) => r.account_type === "equity")
       .reduce((s, r) => s + r.net, 0) + netIncome;
 
-  async function submitJournal(e: React.FormEvent) {
+  function requestSubmitJournal(e: React.FormEvent) {
     e.preventDefault();
+    if (!isBalanced) return;
+    setConfirmJournalOpen(true);
+  }
+
+  async function executeSubmitJournal() {
+    setConfirmJournalOpen(false);
     setSaving(true);
     setError(null);
     const res = await fetch("/api/finance/accounting", {
@@ -258,7 +266,7 @@ export function AccountingManager({
 
       {showJournalForm && (
         <form
-          onSubmit={submitJournal}
+          onSubmit={requestSubmitJournal}
           className="bg-white rounded-xl border border-slate-200 p-5 space-y-4"
         >
           <div className="flex items-center justify-between">
@@ -276,12 +284,11 @@ export function AccountingManager({
             </div>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <input
-              type="date"
+            <DateInputDDMMYY
               required
               value={entryDate}
-              onChange={(e) => setEntryDate(e.target.value)}
-              className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
+              onChange={(v) => setEntryDate(v)}
+              className="w-full"
             />
             <input
               required
@@ -397,7 +404,7 @@ export function AccountingManager({
                       {j.journal_code}
                     </span>
                     <span className="mx-2 text-slate-300">·</span>
-                    <span className="text-xs text-slate-500">{j.entry_date}</span>
+                    <span className="text-xs text-slate-500">{formatDate(j.entry_date)}</span>
                     <p className="text-sm font-medium text-slate-800 mt-0.5">
                       {j.description}
                     </p>
@@ -640,6 +647,15 @@ export function AccountingManager({
           </div>
         </div>
       )}
+      <ConfirmActionDialog
+        open={confirmJournalOpen}
+        onCancel={() => setConfirmJournalOpen(false)}
+        onConfirm={executeSubmitJournal}
+        loading={saving}
+        title="Post Jurnal Double-Entry?"
+        description={`Post jurnal "${description}" tanggal ${formatDate(entryDate)} senilai ${formatIDR(sumDebit)}?`}
+        confirmLabel="Ya, Post Jurnal"
+      />
     </div>
   );
 }
