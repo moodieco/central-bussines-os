@@ -207,50 +207,55 @@ export function InventoryTable({ items }: { items: InventoryItem[] }) {
 
                   {!isCollapsed && (
                     <div className="overflow-x-auto border-t border-slate-200">
-                      <table className="w-full text-sm">
-                        <thead className="bg-slate-50/50 text-xs text-slate-500 border-b border-slate-200">
-                          <tr>
-                            <th className="text-center font-medium px-4 py-2.5">SKU</th>
-                            <th className="text-center font-medium px-4 py-2.5">Varian</th>
-                            <th className="text-center font-medium px-4 py-2.5">Available</th>
-                            <th className="text-center font-medium px-4 py-2.5">Status</th>
-                            <th className="text-center font-medium px-4 py-2.5">Aksi</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
+                      <div className="min-w-[680px] text-sm">
+                        <div className="grid grid-cols-[minmax(160px,1.5fr)_minmax(140px,1.3fr)_minmax(100px,0.9fr)_minmax(110px,1fr)_minmax(150px,1.1fr)] items-center bg-slate-50/50 text-xs text-slate-500 border-b border-slate-200">
+                          <div className="text-center font-medium px-4 py-2.5">SKU</div>
+                          <div className="text-center font-medium px-4 py-2.5">Varian</div>
+                          <div className="text-center font-medium px-4 py-2.5">Available</div>
+                          <div className="text-center font-medium px-4 py-2.5">Status</div>
+                          <div className="text-center font-medium px-4 py-2.5">Aksi</div>
+                        </div>
+                        <div className="divide-y divide-slate-100">
                           {grp.items.map((item) => {
                             const status = getStockStatus(item.available_qty, item.min_stock_threshold);
                             return (
-                              <tr key={item.variant_id} className="hover:bg-slate-50/70">
-                                <td className="px-4 py-2.5 text-center font-mono text-xs font-semibold text-slate-900">
-                                  <Link href={`/inventory/${encodeURIComponent(item.sku)}`} className="hover:underline">
+                              <div
+                                key={item.variant_id}
+                                className="grid grid-cols-[minmax(160px,1.5fr)_minmax(140px,1.3fr)_minmax(100px,0.9fr)_minmax(110px,1fr)_minmax(150px,1.1fr)] items-center hover:bg-slate-50/70"
+                              >
+                                <div className="px-4 py-2.5 text-center font-mono text-xs font-semibold text-slate-900 min-w-0">
+                                  <Link
+                                    href={`/inventory/${encodeURIComponent(item.sku)}`}
+                                    className="block truncate hover:underline"
+                                    title={item.sku}
+                                  >
                                     {item.sku}
                                   </Link>
-                                </td>
-                                <td className="px-4 py-2.5 text-center text-xs text-slate-600">
+                                </div>
+                                <div className="px-4 py-2.5 text-center text-xs text-slate-600 truncate" title={`${item.color} / ${item.size}`}>
                                   {item.color} / {item.size}
-                                </td>
-                                <td className="px-4 py-2.5 text-center font-semibold text-slate-900 tabular-nums">
+                                </div>
+                                <div className="px-4 py-2.5 text-center font-semibold text-slate-900 tabular-nums whitespace-nowrap">
                                   {item.available_qty} pcs
-                                </td>
-                                <td className="px-4 py-2.5 text-center">
+                                </div>
+                                <div className="px-4 py-2.5 text-center">
                                   {status === "out" && (
-                                    <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-red-50 text-red-700">
+                                    <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-red-50 text-red-700 whitespace-nowrap">
                                       Out of Stock
                                     </span>
                                   )}
                                   {status === "low" && (
-                                    <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700">
+                                    <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 whitespace-nowrap">
                                       Low Stock
                                     </span>
                                   )}
                                   {status === "ready" && (
-                                    <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700">
+                                    <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 whitespace-nowrap">
                                       Ready
                                     </span>
                                   )}
-                                </td>
-                                <td className="px-4 py-2.5 text-center space-x-2">
+                                </div>
+                                <div className="px-4 py-2.5 text-center flex items-center justify-center gap-2 whitespace-nowrap">
                                   <Link
                                     href={`/inventory/${encodeURIComponent(item.sku)}`}
                                     className="text-xs font-medium text-slate-700 hover:text-slate-900 px-2.5 py-1 rounded border border-slate-200"
@@ -263,12 +268,12 @@ export function InventoryTable({ items }: { items: InventoryItem[] }) {
                                   >
                                     <Printer className="h-3 w-3" /> QR
                                   </Link>
-                                </td>
-                              </tr>
+                                </div>
+                              </div>
                             );
                           })}
-                        </tbody>
-                      </table>
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
