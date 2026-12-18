@@ -104,7 +104,6 @@ export function InventoryTable({ items }: { items: InventoryItem[] }) {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">Inventory</h1>
-          <p className="text-sm text-slate-500">Pusat data stok real-time seluruh SKU aktif</p>
         </div>
         <div className="flex items-center gap-2">
           {filter === "all" && groupedProducts.length > 0 && (

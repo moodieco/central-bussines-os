@@ -309,7 +309,6 @@ export function ProductsManager({
     <div className="space-y-6">
       <PageHeader
         title="Products & SKU"
-        description="Master data produk dan varian SKU untuk identitas QR label"
         actions={
           <>
             {products.length > 0 && (
