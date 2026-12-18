@@ -466,59 +466,53 @@ export function ProductsManager({
 
               {!isCollapsed && (
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-slate-50/40 text-xs text-slate-500 border-b border-slate-100">
-                    <tr>
-                      <th className="text-left font-medium px-5 py-2.5">SKU</th>
-                      <th className="text-left font-medium px-5 py-2.5">Warna</th>
-                      <th className="text-left font-medium px-5 py-2.5">Size</th>
-                      <th className="text-right font-medium px-5 py-2.5">
-                        Available
-                      </th>
-                      <th className="text-right font-medium px-5 py-2.5">
-                        Min. Stok
-                      </th>
-                      <th className="text-left font-medium px-5 py-2.5">
-                        Status
-                      </th>
-                      <th className="text-right font-medium px-5 py-2.5">
-                        Aksi
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
+                <div className="min-w-[850px] text-sm">
+                  <div className="grid grid-cols-[minmax(160px,1.5fr)_minmax(100px,1fr)_minmax(80px,0.7fr)_minmax(100px,0.9fr)_minmax(100px,0.9fr)_minmax(105px,0.9fr)_minmax(200px,1.4fr)] items-center bg-slate-50/40 text-xs text-slate-500 border-b border-slate-100">
+                    <div className="text-left font-medium px-5 py-2.5">SKU</div>
+                    <div className="text-left font-medium px-5 py-2.5">Warna</div>
+                    <div className="text-left font-medium px-5 py-2.5">Size</div>
+                    <div className="text-right font-medium px-5 py-2.5">Available</div>
+                    <div className="text-right font-medium px-5 py-2.5">Min. Stok</div>
+                    <div className="text-left font-medium px-5 py-2.5">Status</div>
+                    <div className="text-right font-medium px-5 py-2.5">Aksi</div>
+                  </div>
+                  <div className="divide-y divide-slate-100">
                     {product.product_variants.map((v) => (
-                      <tr key={v.id} className="hover:bg-slate-50/50">
-                        <td className="px-5 py-3 font-mono text-xs font-semibold text-slate-900">
+                      <div
+                        key={v.id}
+                        className="grid grid-cols-[minmax(160px,1.5fr)_minmax(100px,1fr)_minmax(80px,0.7fr)_minmax(100px,0.9fr)_minmax(100px,0.9fr)_minmax(105px,0.9fr)_minmax(200px,1.4fr)] items-center hover:bg-slate-50/50"
+                      >
+                        <div className="px-5 py-3 font-mono text-xs font-semibold text-slate-900 min-w-0">
                           <Link
                             href={`/inventory/${encodeURIComponent(v.sku)}`}
-                            className="hover:underline"
+                            className="block truncate hover:underline"
+                            title={v.sku}
                           >
                             {v.sku}
                           </Link>
-                        </td>
-                        <td className="px-5 py-3 text-slate-700">{v.color}</td>
-                        <td className="px-5 py-3 text-slate-700">{v.size}</td>
-                        <td className="px-5 py-3 text-right font-medium text-slate-900">
+                        </div>
+                        <div className="px-5 py-3 text-slate-700 truncate" title={v.color}>{v.color}</div>
+                        <div className="px-5 py-3 text-slate-700 truncate" title={v.size}>{v.size}</div>
+                        <div className="px-5 py-3 text-right font-medium text-slate-900 tabular-nums whitespace-nowrap">
                           {getQty(v.inventory_balances)} pcs
-                        </td>
-                        <td className="px-5 py-3 text-right text-xs text-slate-500">
+                        </div>
+                        <div className="px-5 py-3 text-right text-xs text-slate-500 tabular-nums whitespace-nowrap">
                           {v.min_stock_threshold} pcs
-                        </td>
-                        <td className="px-5 py-3">
+                        </div>
+                        <div className="px-5 py-3">
                           {v.is_active ? (
-                            <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full whitespace-nowrap">
                               <CheckCircle2 className="h-3 w-3" />
                               Active
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full whitespace-nowrap">
                               <Archive className="h-3 w-3" />
                               Archived
                             </span>
                           )}
-                        </td>
-                        <td className="px-5 py-3 text-right whitespace-nowrap space-x-1.5">
+                        </div>
+                        <div className="px-5 py-3 text-right whitespace-nowrap flex items-center justify-end gap-1.5">
                           <button
                             onClick={() => openEditModal(product.name, v)}
                             className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 hover:text-slate-900 px-2 py-1 rounded border border-slate-200"
@@ -541,11 +535,11 @@ export function ProductsManager({
                           >
                             {v.is_active ? "Arsipkan" : "Aktifkan"}
                           </button>
-                        </td>
-                      </tr>
+                        </div>
+                      </div>
                     ))}
-                  </tbody>
-                </table>
+                  </div>
+                </div>
               </div>
               )}
             </Card>
