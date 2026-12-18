@@ -127,8 +127,8 @@ export function SuratJalanPreviewModal({ doc, onClose, onUpdated }: Props) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-[1px] overflow-y-auto">
-      <div className="bg-card text-foreground border border-border rounded-2xl w-full max-w-4xl max-h-[92vh] overflow-y-auto shadow-xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-[1px] overflow-y-auto print:static print:inset-auto print:p-0 print:bg-transparent print:block print:overflow-visible">
+      <div className="bg-card text-foreground border border-border rounded-2xl w-full max-w-4xl max-h-[92vh] overflow-y-auto shadow-xl print:max-h-none print:overflow-visible print:border-0 print:shadow-none print:rounded-none print:max-w-none">
         {/* Non-print Action Bar */}
         <div className="no-print sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 bg-card border-b border-border">
           <div className="flex items-center gap-2">
