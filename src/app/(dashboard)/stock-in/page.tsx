@@ -50,49 +50,104 @@ export default async function StockInPage() {
         .order("created_at", { ascending: false }),
     ]);
 
-  const [{ data: poData }, { data: vendorRows }] = await Promise.all([
+  const [{ data: poData }, { data: vendorRows }, { data: allocRows, error: allocErr }] = await Promise.all([
     admin
       .from("production_orders")
       .select(
         `
-      id, po_number, order_date, status, target_qty, vendor_id, good_received_qty, defect_qty, shortage_qty,
+      id, po_number, order_date, status, target_qty, cut_completed_qty, cmt_dispatched_qty, vendor_id, good_received_qty, defect_qty, shortage_qty,
       production_order_items (*)
     `
       )
-      .neq("status", "CANCELLED")
+      .in("status", [
+        "CMT_PENDING_VERIFY",
+        "SENT_TO_VENDOR",
+        "IN_PRODUCTION",
+        "PARTIALLY_COMPLETED",
+        "COMPLETED",
+        "PARTIALLY_RECEIVED",
+        "RECEIVED_BY_WAREHOUSE",
+      ])
       .order("created_at", { ascending: false })
-      .limit(50),
+      .limit(80),
     admin.from("production_vendors").select("id, name"),
+    admin
+      .from("production_sewing_allocations")
+      .select("id, production_order_id, production_order_item_id, vendor_id, allocated_qty, good_received_qty, defect_qty, shortage_qty"),
   ]);
 
   const vendorNameMap = new Map((vendorRows ?? []).map((v) => [v.id, v.name]));
+  const allocByPo = new Map<string, Array<Record<string, unknown>>>();
+  if (!allocErr) {
+    for (const a of allocRows ?? []) {
+      const list = allocByPo.get(a.production_order_id) ?? [];
+      list.push(a as Record<string, unknown>);
+      allocByPo.set(a.production_order_id, list);
+    }
+  }
 
-  const productionOrders: WarehousePoRow[] = (poData ?? []).map((po) => {
-    const vName = po.vendor_id ? vendorNameMap.get(po.vendor_id) : undefined;
-    return {
-      id: po.id,
-      po_number: po.po_number,
-      order_date: po.order_date,
-      status: po.status,
-      target_qty: Number(po.target_qty ?? 0),
-      good_received_qty: Number(po.good_received_qty ?? 0),
-      defect_qty: Number(po.defect_qty ?? 0),
-      shortage_qty: Number(po.shortage_qty ?? 0),
-      vendor_name: vName ?? "-",
-      items: ((po.production_order_items ?? []) as Array<Record<string, unknown>>).map((it) => ({
-        id: String(it.id),
-        sku: String(it.sku ?? "-"),
-        product_name: String(it.product_name ?? "Produk"),
-        color: String(it.color ?? "-"),
-        size: String(it.size ?? "-"),
-        target_qty: Number(it.target_qty ?? 0),
-        cmt_dispatched_qty: Number(it.cmt_dispatched_qty ?? 0),
-        good_received_qty: Number(it.good_received_qty ?? 0),
-        defect_qty: Number(it.defect_qty ?? 0),
-        shortage_qty: Number(it.shortage_qty ?? 0),
-      })),
-    };
-  });
+  // Spec §5.1: Only show POs where cutting is completed AND pieces are allocated to sewing vendors
+  const productionOrders: WarehousePoRow[] = (poData ?? [])
+    .filter((po) => {
+      const hasCut = Number(po.cut_completed_qty ?? 0) > 0 || Number(po.target_qty ?? 0) > 0;
+      const hasAlloc = (allocByPo.get(po.id)?.length ?? 0) > 0 || Number(po.cmt_dispatched_qty ?? 0) > 0;
+      return hasCut && hasAlloc;
+    })
+    .map((po) => {
+      const poItems = (po.production_order_items ?? []) as Array<Record<string, unknown>>;
+      const poItemMap = new Map(poItems.map((it) => [String(it.id), it]));
+      const poAllocs = (allocByPo.get(po.id) ?? []).map((a) => {
+        const it = poItemMap.get(String(a.production_order_item_id));
+        const vId = String(a.vendor_id);
+        return {
+          id: String(a.id),
+          production_order_item_id: String(a.production_order_item_id),
+          vendor_id: vId,
+          vendor_name: vendorNameMap.get(vId) ?? "-",
+          sku: String(it?.sku ?? "-"),
+          product_name: String(it?.product_name ?? "Produk"),
+          color: String(it?.color ?? "-"),
+          size: String(it?.size ?? "-"),
+          allocated_qty: Number(a.allocated_qty ?? 0),
+          good_received_qty: Number(a.good_received_qty ?? 0),
+          defect_qty: Number(a.defect_qty ?? 0),
+          shortage_qty: Number(a.shortage_qty ?? 0),
+        };
+      });
+
+      const sewingVendorNames = Array.from(new Set(poAllocs.map((a) => a.vendor_name).filter((n) => n !== "-")));
+      const vName =
+        sewingVendorNames.length > 0
+          ? sewingVendorNames.join(", ")
+          : po.vendor_id
+          ? vendorNameMap.get(po.vendor_id)
+          : undefined;
+
+      return {
+        id: po.id,
+        po_number: po.po_number,
+        order_date: po.order_date,
+        status: po.status,
+        target_qty: Math.max(Number(po.cmt_dispatched_qty ?? 0), Number(po.cut_completed_qty ?? 0), Number(po.target_qty ?? 0)),
+        good_received_qty: Number(po.good_received_qty ?? 0),
+        defect_qty: Number(po.defect_qty ?? 0),
+        shortage_qty: Number(po.shortage_qty ?? 0),
+        vendor_name: vName ?? "-",
+        allocations: poAllocs,
+        items: poItems.map((it) => ({
+          id: String(it.id),
+          sku: String(it.sku ?? "-"),
+          product_name: String(it.product_name ?? "Produk"),
+          color: String(it.color ?? "-"),
+          size: String(it.size ?? "-"),
+          target_qty: Math.max(Number(it.cmt_dispatched_qty ?? 0), Number(it.cut_completed_qty ?? 0), Number(it.target_qty ?? 0)),
+          cmt_dispatched_qty: Number(it.cmt_dispatched_qty ?? 0),
+          good_received_qty: Number(it.good_received_qty ?? 0),
+          defect_qty: Number(it.defect_qty ?? 0),
+          shortage_qty: Number(it.shortage_qty ?? 0),
+        })),
+      };
+    });
 
   const hppVariantMap = new Map<string, number>();
   const hppProductMap = new Map<string, number>();

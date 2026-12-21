@@ -64,7 +64,7 @@ export default function FabricInventoryPage() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [form, setForm] = useState({
     name: "",
-    unit: "yard",
+    unit: "roll",
     fabric_type: "",
     min_stock_threshold: "",
   });
@@ -153,7 +153,7 @@ export default function FabricInventoryPage() {
       return;
     }
     setMsg(`${cleanColors.length} varian warna untuk ${form.name} berhasil disimpan.`);
-    setForm({ name: "", unit: "yard", fabric_type: "", min_stock_threshold: "" });
+    setForm({ name: "", unit: "roll", fabric_type: "", min_stock_threshold: "" });
     setColors([""]);
     setShowAddModal(false);
     await load();
@@ -280,7 +280,7 @@ export default function FabricInventoryPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageHeader
           title="Fabric Inventory"
-          description="Master bahan baku kain dengan tampilan grup per jenis, edit varian warna, arsip, serta adjustment stok."
+          description="Master bahan baku kain dengan satuan baku Roll, tampilan grup per jenis, edit varian warna, arsip, serta adjustment stok."
         />
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => setShowAdjustModal(true)}>
@@ -461,15 +461,10 @@ export default function FabricInventoryPage() {
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
                 className="col-span-8 h-9 rounded-lg border border-border bg-background px-3 text-sm"
               />
-              <select
-                value={form.unit}
-                onChange={(e) => setForm({ ...form, unit: e.target.value })}
-                className="col-span-4 h-9 rounded-lg border border-border bg-background px-2 text-xs"
-              >
-                <option value="yard">yard</option>
-                <option value="meter">meter</option>
-                <option value="cm">cm</option>
-              </select>
+              <div className="col-span-4 h-9 rounded-lg border border-border bg-muted/40 px-3 flex items-center justify-between text-xs text-muted-foreground">
+                <span>Satuan</span>
+                <span className="font-semibold text-foreground uppercase">ROLL</span>
+              </div>
             </div>
             <div className="grid grid-cols-12 gap-2">
               <input

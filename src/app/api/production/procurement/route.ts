@@ -20,7 +20,7 @@ const createProcurementSchema = z.object({
         fabric_id: z.string().uuid(),
         ordered_qty: z.coerce.number().positive(),
         unit_price: z.coerce.number().min(0).default(0),
-        unit: z.enum(["yard", "meter", "cm"]).optional(),
+        unit: z.string().trim().optional().transform(() => "roll"),
       })
     )
     .min(1),
@@ -187,7 +187,7 @@ export async function POST(request: Request) {
           fabric_type: f.fabric_type,
           fabric_name: f.name,
           color: f.color,
-          unit: item.unit ?? f.unit ?? "yard",
+          unit: "roll",
           ordered_qty: item.ordered_qty,
           unit_price: item.unit_price,
           line_total: item.ordered_qty * item.unit_price,

@@ -150,7 +150,7 @@ export async function POST(request: Request) {
         item_code: f?.fabric_code ?? null,
         variant_info: f?.color ?? null,
         quantity: d.qty_sent,
-        unit: f?.unit ?? "meter",
+        unit: "roll",
         notes: `PO ${po?.po_number ?? ""} (Target ${po?.target_qty ?? 0} pcs)`,
       });
       await admin

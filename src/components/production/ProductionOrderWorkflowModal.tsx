@@ -24,6 +24,7 @@ export interface PoItem {
   id: string;
   variant_id: string;
   fabric_id?: string | null;
+  fabric_items?: { id?: string; fabric_code?: string; name: string; color: string; unit: string } | null;
   estimated_fabric_qty?: number | null;
   sku: string;
   product_name: string;
@@ -38,13 +39,27 @@ export interface PoItem {
   shortage_qty?: number;
 }
 
+export interface SewingAllocationRow {
+  id: string;
+  production_order_id: string;
+  production_order_item_id: string;
+  vendor_id: string;
+  vendor_name?: string;
+  production_vendors?: { id?: string; name: string } | null;
+  allocated_qty: number;
+  good_received_qty: number;
+  defect_qty: number;
+  shortage_qty: number;
+  notes?: string | null;
+}
+
 export interface PoRow {
   id: string;
   po_number: string;
   order_date: string;
   target_date: string | null;
   status: string;
-  vendor_id: string;
+  vendor_id: string | null;
   cutter_vendor_id?: string | null;
   fabric_id: string;
   target_qty: number;
@@ -65,8 +80,10 @@ export interface PoRow {
   shortage_qty?: number;
   notes?: string | null;
   production_vendors: { id?: string; name: string; sewing_rate?: number } | null;
+  cutter_vendor?: { id?: string; name: string } | null;
   fabric_items: { id?: string; name: string; color: string; unit: string } | null;
   production_order_items: PoItem[];
+  sewing_allocations?: SewingAllocationRow[];
   production_order_events?: Array<{
     id: string;
     event_type: string;
@@ -187,6 +204,9 @@ export function ProductionOrderWorkflowModal({
   const [cutVerifs, setCutVerifs] = useState<CutVerificationRow[]>([]);
   const [deliveryOrders, setDeliveryOrders] = useState<SuratJalanDoc[]>([]);
   const [receivings, setReceivings] = useState<ReceivingRow[]>([]);
+  const [sewingAllocations, setSewingAllocations] = useState<SewingAllocationRow[]>(
+    order.sewing_allocations ?? []
+  );
   const [previewSj, setPreviewSj] = useState<SuratJalanDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -226,7 +246,7 @@ export function ProductionOrderWorkflowModal({
         fabric_id: fid,
         fabric_name: d.fabric_items?.name ?? ref?.name ?? order.fabric_items?.name ?? "Kain",
         color: d.fabric_items?.color ?? ref?.color ?? order.fabric_items?.color ?? "-",
-        unit: d.fabric_items?.unit ?? d.unit ?? ref?.unit ?? "yard",
+        unit: d.fabric_items?.unit ?? d.unit ?? ref?.unit ?? "roll",
         sent_qty: (prev?.sent_qty ?? 0) + Number(d.qty_sent || 0),
       });
     }
@@ -241,7 +261,7 @@ export function ProductionOrderWorkflowModal({
           fabric_id: fid,
           fabric_name: ref?.name ?? order.fabric_items?.name ?? "Kain",
           color: ref?.color ?? order.fabric_items?.color ?? "-",
-          unit: ref?.unit ?? order.fabric_items?.unit ?? "yard",
+          unit: ref?.unit ?? order.fabric_items?.unit ?? "roll",
           sent_qty: Number(it.estimated_fabric_qty || order.cutting_sent_fabric_qty || order.estimated_fabric_qty || 0),
         });
       }
@@ -253,7 +273,7 @@ export function ProductionOrderWorkflowModal({
         fabric_id: order.fabric_id,
         fabric_name: order.fabric_items?.name ?? ref?.name ?? "Kain",
         color: order.fabric_items?.color ?? ref?.color ?? "-",
-        unit: order.fabric_items?.unit ?? ref?.unit ?? "yard",
+        unit: order.fabric_items?.unit ?? ref?.unit ?? "roll",
         sent_qty: Number(order.cutting_sent_fabric_qty || order.dispatched_fabric_qty || order.estimated_fabric_qty || 0),
       });
     }
@@ -318,6 +338,9 @@ export function ProductionOrderWorkflowModal({
       setCutVerifs(json.cuttingVerifications ?? []);
       setDeliveryOrders(json.deliveryOrders ?? []);
       setReceivings(json.receivings ?? []);
+      if (Array.isArray(json.sewingAllocations)) {
+        setSewingAllocations(json.sewingAllocations);
+      }
     }
   }
 
@@ -346,14 +369,18 @@ export function ProductionOrderWorkflowModal({
       Number(order.completed_sewing_qty || 0) >=
         Math.max(Number(order.cut_completed_qty || 0), Number(order.target_qty || 0)));
 
-  const pendingWhTotal = Math.max(
-    0,
-    order.target_qty -
-      Number(order.good_received_qty) -
-      Number(order.defect_qty ?? 0) -
-      Number(order.shortage_qty ?? 0)
+  const effectiveTotalPcs = Math.max(
+    Number(order.cut_completed_qty ?? 0),
+    Number(order.cmt_dispatched_qty ?? 0),
+    Number(order.target_qty ?? 0)
   );
-  const isReceivingComplete = order.target_qty > 0 && pendingWhTotal <= 0 && order.good_received_qty > 0;
+  const totalReceivedAccounted =
+    Number(order.good_received_qty || 0) +
+    Number(order.defect_qty ?? 0) +
+    Number(order.shortage_qty ?? 0);
+  const pendingWhTotal = Math.max(0, effectiveTotalPcs - totalReceivedAccounted);
+  const isReceivingComplete =
+    effectiveTotalPcs > 0 && pendingWhTotal <= 0 && totalReceivedAccounted > 0;
 
   const allSjVerified =
     deliveryOrders.length > 0 &&
@@ -375,7 +402,7 @@ export function ProductionOrderWorkflowModal({
           fabric_id: order.fabric_id,
           fabric_name: order.fabric_items?.name ?? "Kain Utama",
           color: order.fabric_items?.color ?? "-",
-          unit: order.fabric_items?.unit ?? "yard",
+          unit: order.fabric_items?.unit ?? "roll",
           sent_qty: Number(finalizedCuttingRecord.fabric_sent_qty ?? 0),
           used_qty: Number(finalizedCuttingRecord.fabric_used_qty ?? 0),
           damaged_qty: Number(finalizedCuttingRecord.damaged_fabric_qty ?? 0),
@@ -591,10 +618,34 @@ export function ProductionOrderWorkflowModal({
     }
   }
 
+  useEffect(() => {
+    setCmtForm((prev) => ({
+      ...prev,
+      skuSendQty: Object.fromEntries(
+        order.production_order_items.map((it) => {
+          const avail = Math.max(0, Number(it.cut_completed_qty ?? 0) - Number(it.cmt_dispatched_qty ?? 0));
+          return [it.id, String(avail)];
+        })
+      ),
+    }));
+  }, [order.production_order_items]);
+
   const cutAvailableTotal = Math.max(
     0,
     Number(order.cut_completed_qty ?? 0) - Number(order.cmt_dispatched_qty ?? 0)
   );
+
+  const uniqueSewingVendorNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const al of sewingAllocations) {
+      const n = al.production_vendors?.name ?? al.vendor_name;
+      if (n) names.add(n);
+    }
+    if (names.size === 0 && order.production_vendors?.name) {
+      names.add(order.production_vendors.name);
+    }
+    return Array.from(names);
+  }, [sewingAllocations, order.production_vendors]);
 
   const confirmDialogMeta = useMemo(() => {
     if (!confirmReq) return { title: "", desc: "", label: "Ya, Lanjutkan" };
@@ -671,8 +722,10 @@ export function ProductionOrderWorkflowModal({
               </span>
             </div>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Tgl Order: {formatDate(order.order_date)} · Kain: {order.fabric_items?.name ?? "-"} (
-              {order.fabric_items?.color ?? ""}) · Vendor CMT: {order.production_vendors?.name ?? "-"}
+              Tgl Order: {formatDate(order.order_date)} · Vendor Cutting:{" "}
+              <strong>{order.cutter_vendor?.name ?? "-"}</strong> · Kain: {order.fabric_items?.name ?? "-"} (
+              {order.fabric_items?.color ?? ""}) · Vendor Jahit:{" "}
+              <strong>{uniqueSewingVendorNames.length > 0 ? uniqueSewingVendorNames.join(", ") : "Belum dialokasikan"}</strong>
             </p>
           </div>
           <Button size="sm" variant="ghost" onClick={onClose}>
@@ -810,7 +863,7 @@ export function ProductionOrderWorkflowModal({
                   </div>
                   <div>
                     <label className="block text-muted-foreground mb-1">
-                      Kuantitas Kain ({order.fabric_items?.unit ?? "yard"})
+                      Kuantitas Kain ({order.fabric_items?.unit ?? "roll"})
                     </label>
                     <input
                       type="number"
@@ -1056,8 +1109,8 @@ export function ProductionOrderWorkflowModal({
                           <tr>
                             <th className="text-left px-3 py-2">SKU</th>
                             <th className="text-left px-3 py-2">Produk / Varian</th>
-                            <th className="text-right px-3 py-2">Rencana</th>
-                            <th className="text-right px-3 py-2">Selesai Dipotong (pcs)</th>
+                            <th className="text-right px-3 py-2">Roll Digunakan</th>
+                            <th className="text-right px-3 py-2">Hasil Cutting Aktual (pcs)</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border/60">
@@ -1067,7 +1120,9 @@ export function ProductionOrderWorkflowModal({
                               <td className="px-3 py-2">
                                 {it.product_name} ({it.color}/{it.size})
                               </td>
-                              <td className="px-3 py-2 text-right tabular-nums">{it.target_qty} pcs</td>
+                              <td className="px-3 py-2 text-right tabular-nums">
+                                {it.estimated_fabric_qty ?? 0} roll
+                              </td>
                               <td className="px-3 py-2 text-right">
                                 <input
                                   type="number"
@@ -1215,7 +1270,8 @@ export function ProductionOrderWorkflowModal({
                         onChange={(e) => setCmtForm({ ...cmtForm, vendor_id: e.target.value })}
                         className="w-full h-9 rounded-lg border border-border bg-background px-2"
                       >
-                        {vendors.map((v) => (
+                        <option value="">Pilih Vendor Penjahitan...</option>
+                        {(cmtVendors.length > 0 ? cmtVendors : vendors).map((v) => (
                           <option key={v.id} value={v.id}>
                             {v.name} ({v.work_type})
                           </option>
@@ -1418,25 +1474,47 @@ export function ProductionOrderWorkflowModal({
                           <tr>
                             <th className="text-left px-3 py-2">SKU</th>
                             <th className="text-left px-3 py-2">Produk</th>
-                            <th className="text-right px-3 py-2">Rencana</th>
-                            <th className="text-right px-3 py-2">Hasil Potong</th>
-                            <th className="text-right px-3 py-2">Dikirim CMT</th>
+                            <th className="text-right px-3 py-2">Hasil Cutting</th>
+                            <th className="text-right px-3 py-2">Sudah Dialokasikan</th>
+                            <th className="text-right px-3 py-2">Belum Dialokasikan</th>
+                            <th className="text-left px-3 py-2">Distribusi Vendor Penjahitan</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border/60">
-                          {order.production_order_items.map((it) => (
-                            <tr key={it.id} className="whitespace-nowrap">
-                              <td className="px-3 py-2 font-mono">{it.sku}</td>
-                              <td className="px-3 py-2">
-                                {it.product_name} ({it.color}/{it.size})
-                              </td>
-                              <td className="px-3 py-2 text-right tabular-nums">{it.target_qty} pcs</td>
-                              <td className="px-3 py-2 text-right tabular-nums">{it.cut_completed_qty ?? 0} pcs</td>
-                              <td className="px-3 py-2 text-right tabular-nums font-medium">
-                                {it.cmt_dispatched_qty ?? 0} pcs
-                              </td>
-                            </tr>
-                          ))}
+                          {order.production_order_items.map((it) => {
+                            const cutQty = Number(it.cut_completed_qty ?? 0);
+                            const allocQty = Number(it.cmt_dispatched_qty ?? 0);
+                            const unallocated = Math.max(0, cutQty - allocQty);
+                            const itemAllocs = sewingAllocations.filter((a) => a.production_order_item_id === it.id);
+                            return (
+                              <tr key={it.id} className="whitespace-nowrap">
+                                <td className="px-3 py-2 font-mono">{it.sku}</td>
+                                <td className="px-3 py-2">
+                                  {it.product_name} ({it.color}/{it.size})
+                                </td>
+                                <td className="px-3 py-2 text-right tabular-nums font-medium">{cutQty} pcs</td>
+                                <td className="px-3 py-2 text-right tabular-nums text-sky-600 font-medium">
+                                  {allocQty} pcs
+                                </td>
+                                <td className="px-3 py-2 text-right tabular-nums font-semibold text-amber-600">
+                                  {unallocated} pcs
+                                </td>
+                                <td className="px-3 py-2">
+                                  {itemAllocs.length === 0 ? (
+                                    <span className="text-muted-foreground">Belum ada alokasi vendor</span>
+                                  ) : (
+                                    <div className="flex flex-wrap gap-1">
+                                      {itemAllocs.map((al) => (
+                                        <Badge key={al.id} variant="outline" className="text-[11px] font-normal">
+                                          {al.production_vendors?.name ?? al.vendor_name ?? "Vendor"}: {al.allocated_qty} pcs
+                                        </Badge>
+                                      ))}
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -1460,9 +1538,14 @@ export function ProductionOrderWorkflowModal({
                   <p className="font-semibold">
                     Penerimaan Warehouse (Read-Only):{" "}
                     <span className="text-emerald-600 dark:text-emerald-400">
-                      {order.good_received_qty}/{order.target_qty} pcs
+                      {totalReceivedAccounted}/{effectiveTotalPcs} pcs (Good: {order.good_received_qty} · Defect:{" "}
+                      {order.defect_qty ?? 0})
                     </span>{" "}
-                    · Sisa belum diterima: <strong>{pendingWhTotal} pcs</strong>
+                    · Sisa alokasi: <strong>{pendingWhTotal} pcs</strong> (
+                    {effectiveTotalPcs > 0
+                      ? Math.min(100, Math.round((totalReceivedAccounted / effectiveTotalPcs) * 100))
+                      : 0}
+                    %)
                   </p>
                   <p className="text-muted-foreground mt-0.5">
                     Semua proses input penerimaan dilakukan melalui menu <strong>Warehouse &gt; Stock In</strong>.
@@ -1479,48 +1562,56 @@ export function ProductionOrderWorkflowModal({
                     <tr>
                       <th className="text-left px-3 py-2">SKU</th>
                       <th className="text-left px-3 py-2">Produk &amp; Varian</th>
-                      <th className="text-right px-3 py-2">Rencana</th>
-                      <th className="text-right px-3 py-2">Dikirim CMT</th>
-                      <th className="text-right px-3 py-2">Layak Jual</th>
-                      <th className="text-right px-3 py-2">Rusak</th>
-                      <th className="text-right px-3 py-2">Kurang</th>
+                      <th className="text-right px-3 py-2">Hasil Cutting</th>
+                      <th className="text-right px-3 py-2">Alokasi CMT</th>
+                      <th className="text-right px-3 py-2">Good</th>
+                      <th className="text-right px-3 py-2">Defect</th>
+                      <th className="text-right px-3 py-2">Total Diterima</th>
+                      <th className="text-right px-3 py-2">Sisa</th>
                       <th className="text-left px-3 py-2">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/60">
                     {order.production_order_items.map((it) => {
-                      const rem = Math.max(
-                        0,
-                        it.target_qty -
-                          Number(it.good_received_qty) -
-                          Number(it.defect_qty ?? 0) -
-                          Number(it.shortage_qty ?? 0)
+                      const denom = Math.max(
+                        Number(it.cmt_dispatched_qty ?? 0),
+                        Number(it.cut_completed_qty ?? 0),
+                        Number(it.target_qty ?? 0)
                       );
-                      const done = rem === 0 && it.target_qty > 0;
+                      const totRcv =
+                        Number(it.good_received_qty) +
+                        Number(it.defect_qty ?? 0) +
+                        Number(it.shortage_qty ?? 0);
+                      const rem = Math.max(0, denom - totRcv);
+                      const done = rem === 0 && denom > 0;
+                      const pct = denom > 0 ? Math.min(100, Math.round((totRcv / denom) * 100)) : 0;
                       return (
                         <tr key={it.id} className="whitespace-nowrap">
                           <td className="px-3 py-2 font-mono">{it.sku}</td>
                           <td className="px-3 py-2">
                             {it.product_name} ({it.color}/{it.size})
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums">{it.target_qty}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{it.cut_completed_qty ?? it.target_qty}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{it.cmt_dispatched_qty ?? 0}</td>
                           <td className="px-3 py-2 text-right tabular-nums text-emerald-600 font-semibold">
-                            {it.good_received_qty}/{it.target_qty}
+                            {it.good_received_qty}
                           </td>
                           <td className="px-3 py-2 text-right tabular-nums text-rose-600">{it.defect_qty ?? 0}</td>
-                          <td className="px-3 py-2 text-right tabular-nums text-amber-600">{it.shortage_qty ?? 0}</td>
+                          <td className="px-3 py-2 text-right tabular-nums font-medium">
+                            {totRcv} ({pct}%)
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums text-amber-600 font-semibold">{rem}</td>
                           <td className="px-3 py-2">
                             <span
                               className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium ${
                                 done
                                   ? "bg-emerald-600 text-white"
-                                  : it.good_received_qty > 0
+                                  : totRcv > 0
                                   ? "bg-emerald-500/15 text-emerald-700"
                                   : "bg-muted text-muted-foreground"
                               }`}
                             >
-                              {done ? "Complete" : it.good_received_qty > 0 ? `Receive (${it.good_received_qty})` : "Menunggu"}
+                              {done ? "Completed" : totRcv > 0 ? `Partial (${totRcv}/${denom})` : "Menunggu"}
                             </span>
                           </td>
                         </tr>
@@ -1529,6 +1620,60 @@ export function ProductionOrderWorkflowModal({
                   </tbody>
                 </table>
               </div>
+
+              {sewingAllocations.length > 0 && (
+                <div className="pt-1 space-y-1.5 text-xs">
+                  <p className="font-semibold text-muted-foreground">Progres Penerimaan per Vendor Penjahitan:</p>
+                  <div className="border border-border rounded-xl overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-muted/40 border-b border-border whitespace-nowrap">
+                        <tr>
+                          <th className="text-left px-3 py-2">Vendor Penjahitan</th>
+                          <th className="text-left px-3 py-2">SKU</th>
+                          <th className="text-right px-3 py-2">Alokasi</th>
+                          <th className="text-right px-3 py-2">Good</th>
+                          <th className="text-right px-3 py-2">Defect</th>
+                          <th className="text-right px-3 py-2">Total</th>
+                          <th className="text-right px-3 py-2">Sisa</th>
+                          <th className="text-left px-3 py-2">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/60">
+                        {sewingAllocations.map((al) => {
+                          const item = order.production_order_items.find(
+                            (x) => x.id === al.production_order_item_id
+                          );
+                          const tot = al.good_received_qty + al.defect_qty + al.shortage_qty;
+                          const rem = Math.max(0, al.allocated_qty - tot);
+                          const done = rem === 0 && al.allocated_qty > 0;
+                          return (
+                            <tr key={al.id} className="whitespace-nowrap">
+                              <td className="px-3 py-2 font-medium">
+                                {al.production_vendors?.name ?? al.vendor_name ?? "-"}
+                              </td>
+                              <td className="px-3 py-2 font-mono">{item?.sku ?? "-"}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{al.allocated_qty} pcs</td>
+                              <td className="px-3 py-2 text-right tabular-nums text-emerald-600 font-semibold">
+                                {al.good_received_qty}
+                              </td>
+                              <td className="px-3 py-2 text-right tabular-nums text-rose-600">{al.defect_qty}</td>
+                              <td className="px-3 py-2 text-right tabular-nums font-medium">
+                                {tot}/{al.allocated_qty}
+                              </td>
+                              <td className="px-3 py-2 text-right tabular-nums text-amber-600 font-semibold">{rem}</td>
+                              <td className="px-3 py-2">
+                                <Badge variant={done ? "default" : "secondary"}>
+                                  {done ? "Completed" : tot > 0 ? "Partial" : "Sewing"}
+                                </Badge>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
 
               {receivings.length > 0 && (
                 <div className="pt-2 space-y-1.5 text-xs">

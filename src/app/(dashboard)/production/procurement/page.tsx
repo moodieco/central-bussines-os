@@ -47,7 +47,7 @@ interface PurchaseItemRow {
   fabric_key: string;
   fabric_id: string;
   ordered_qty: string;
-  unit: "yard" | "meter" | "cm";
+  unit: "roll";
 }
 
 export default function FabricProcurementPage() {
@@ -79,7 +79,7 @@ export default function FabricProcurementPage() {
   });
 
   const [rows, setRows] = useState<PurchaseItemRow[]>([
-    { fabric_key: "", fabric_id: "", ordered_qty: "", unit: "yard" },
+    { fabric_key: "", fabric_id: "", ordered_qty: "", unit: "roll" },
   ]);
 
   async function load() {
@@ -167,7 +167,7 @@ export default function FabricProcurementPage() {
         direct_receive: false,
         notes: "",
       });
-      setRows([{ fabric_key: "", fabric_id: "", ordered_qty: "", unit: "yard" }]);
+      setRows([{ fabric_key: "", fabric_id: "", ordered_qty: "", unit: "roll" }]);
       await load();
     }
   }
@@ -209,7 +209,7 @@ export default function FabricProcurementPage() {
     <div className="space-y-6">
       <PageHeader
         title="Fabric Procurement"
-        description="Pembelian kain dari Vendor Kain terdaftar (Jenis Kain, Warna, QTY). Harga aktual & status pembayaran dikelola di Finance > Biaya Produksi."
+        description="Pembelian kain dari Vendor Kain terdaftar dalam satuan baku Roll (Jenis Kain, Warna, Jumlah Roll). Harga aktual & status pembayaran dikelola di Finance > Biaya Produksi."
       />
 
       {error && <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-600">{error}</div>}
@@ -276,7 +276,7 @@ export default function FabricProcurementPage() {
                           fabric_key: last?.fabric_key ?? "",
                           fabric_id: "",
                           ordered_qty: "",
-                          unit: "yard",
+                          unit: "roll",
                         },
                       ]);
                     }}
@@ -314,14 +314,13 @@ export default function FabricProcurementPage() {
                           value={row.fabric_id}
                           onChange={(e) => {
                             const fid = e.target.value;
-                            const chosen = fabrics.find((f) => f.id === fid);
                             setRows((prev) =>
                               prev.map((r, i) =>
                                 i === idx
                                   ? {
                                       ...r,
                                       fabric_id: fid,
-                                      unit: (chosen?.unit as "yard" | "meter" | "cm") ?? r.unit,
+                                      unit: "roll",
                                     }
                                   : r
                               )
@@ -346,32 +345,23 @@ export default function FabricProcurementPage() {
                         )}
                       </div>
 
-                      <div className="grid grid-cols-12 gap-1.5">
+                      <div className="grid grid-cols-12 gap-1.5 items-center">
                         <input
                           type="number"
-                          step="0.01"
-                          min="0.01"
+                          step="1"
+                          min="1"
                           required
-                          placeholder="QTY"
+                          placeholder="Jumlah Roll *"
                           value={row.ordered_qty}
                           onChange={(e) => {
                             const v = e.target.value;
                             setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ordered_qty: v } : r)));
                           }}
-                          className="col-span-7 h-8 rounded-lg border border-border bg-background px-2"
+                          className="col-span-8 h-8 rounded-lg border border-border bg-background px-2"
                         />
-                        <select
-                          value={row.unit}
-                          onChange={(e) => {
-                            const v = e.target.value as "yard" | "meter" | "cm";
-                            setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, unit: v } : r)));
-                          }}
-                          className="col-span-5 h-8 rounded-lg border border-border bg-background px-2"
-                        >
-                          <option value="yard">yard</option>
-                          <option value="meter">meter</option>
-                          <option value="cm">cm</option>
-                        </select>
+                        <div className="col-span-4 h-8 rounded-lg border border-border bg-muted/40 px-2 flex items-center justify-center font-semibold text-muted-foreground uppercase">
+                          roll
+                        </div>
                       </div>
                     </div>
                   );
@@ -472,11 +462,11 @@ export default function FabricProcurementPage() {
               </p>
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-medium">Jumlah Diterima ({receiveDraft.unit})</label>
+              <label className="text-xs font-medium">Jumlah Roll Diterima ({receiveDraft.unit})</label>
               <input
                 type="number"
-                step="0.01"
-                min="0.01"
+                step="1"
+                min="1"
                 max={receiveDraft.remaining}
                 value={receiveDraft.qty}
                 onChange={(e) => setReceiveDraft({ ...receiveDraft, qty: e.target.value })}

@@ -815,12 +815,12 @@ async function main() {
   const vendorByCode = new Map(vendorRows.map((v) => [v.vendor_code, v]));
 
   const fabricDefs = [
-    { fabric_code: "FAB-DMY-001", name: "Linen Crinkle Airflow", fabric_type: "Linen Crinkle", color: "Sage Green", unit: "yard", min_stock_threshold: 50, bal: { available_qty: 288, reserved_qty: 0, in_vendor_qty: 0, consumed_qty: 200, waste_qty: 12 } },
-    { fabric_code: "FAB-DMY-002", name: "Linen Crinkle Airflow", fabric_type: "Linen Crinkle", color: "Oat Cream", unit: "yard", min_stock_threshold: 50, bal: { available_qty: 300, reserved_qty: 0, in_vendor_qty: 0, consumed_qty: 0, waste_qty: 0 } },
-    { fabric_code: "FAB-DMY-003", name: "Cotton Combed 24s", fabric_type: "Cotton Combed", color: "Jet Black", unit: "meter", min_stock_threshold: 60, bal: { available_qty: 250, reserved_qty: 0, in_vendor_qty: 0, consumed_qty: 0, waste_qty: 0 } },
-    { fabric_code: "FAB-DMY-004", name: "Rayon Viscose Premium", fabric_type: "Rayon Viscose", color: "Dusty Rose", unit: "yard", min_stock_threshold: 40, bal: { available_qty: 60, reserved_qty: 0, in_vendor_qty: 0, consumed_qty: 232, waste_qty: 8 } },
-    { fabric_code: "FAB-DMY-005", name: "Scuba Crepe Stretch", fabric_type: "Scuba Crepe", color: "Espresso", unit: "yard", min_stock_threshold: 40, bal: { available_qty: 20, reserved_qty: 0, in_vendor_qty: 180, consumed_qty: 0, waste_qty: 0 } },
-    { fabric_code: "FAB-DMY-006", name: "Shakila Twill", fabric_type: "Shakila", color: "Navy Midnight", unit: "yard", min_stock_threshold: 30, bal: { available_qty: 140, reserved_qty: 120, in_vendor_qty: 0, consumed_qty: 0, waste_qty: 0 } },
+    { fabric_code: "FAB-DMY-001", name: "Linen Crinkle Airflow", fabric_type: "Linen Crinkle", color: "Sage Green", unit: "roll", min_stock_threshold: 5, bal: { available_qty: 12, reserved_qty: 0, in_vendor_qty: 0, consumed_qty: 8, waste_qty: 0 } },
+    { fabric_code: "FAB-DMY-002", name: "Linen Crinkle Airflow", fabric_type: "Linen Crinkle", color: "Oat Cream", unit: "roll", min_stock_threshold: 5, bal: { available_qty: 10, reserved_qty: 0, in_vendor_qty: 0, consumed_qty: 0, waste_qty: 0 } },
+    { fabric_code: "FAB-DMY-003", name: "Cotton Combed 24s", fabric_type: "Cotton Combed", color: "Jet Black", unit: "roll", min_stock_threshold: 5, bal: { available_qty: 8, reserved_qty: 0, in_vendor_qty: 0, consumed_qty: 0, waste_qty: 0 } },
+    { fabric_code: "FAB-DMY-004", name: "Rayon Viscose Premium", fabric_type: "Rayon Viscose", color: "Dusty Rose", unit: "roll", min_stock_threshold: 4, bal: { available_qty: 4, reserved_qty: 0, in_vendor_qty: 0, consumed_qty: 6, waste_qty: 0 } },
+    { fabric_code: "FAB-DMY-005", name: "Scuba Crepe Stretch", fabric_type: "Scuba Crepe", color: "Espresso", unit: "roll", min_stock_threshold: 4, bal: { available_qty: 2, reserved_qty: 0, in_vendor_qty: 6, consumed_qty: 0, waste_qty: 0 } },
+    { fabric_code: "FAB-DMY-006", name: "Shakila Twill", fabric_type: "Shakila", color: "Navy Midnight", unit: "roll", min_stock_threshold: 3, bal: { available_qty: 6, reserved_qty: 4, in_vendor_qty: 0, consumed_qty: 0, waste_qty: 0 } },
   ];
 
   const fabricRows = fabricDefs.map((f) => ({

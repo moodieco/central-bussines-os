@@ -10,7 +10,7 @@ const createFabricSchema = z.object({
   fabric_type: z.string().trim().min(2).max(80),
   color: z.string().trim().min(1).max(60).optional(),
   colors: z.array(z.string().trim().min(1).max(60)).optional(),
-  unit: z.string().trim().min(1).max(30).default("yard"),
+  unit: z.string().trim().min(1).max(30).default("roll").transform(() => "roll"),
   min_stock_threshold: z.coerce.number().min(0).default(0),
 });
 
@@ -42,7 +42,7 @@ const adjustFabricSchema = z.discriminatedUnion("action", [
     action: z.literal("add_colors"),
     name: z.string().trim().min(1),
     fabric_type: z.string().trim().min(1),
-    unit: z.string().trim().min(1).default("yard"),
+    unit: z.string().trim().min(1).default("roll").transform(() => "roll"),
     min_stock_threshold: z.coerce.number().min(0).default(0),
     colors: z.array(z.string().trim().min(1).max(60)).min(1),
   }),

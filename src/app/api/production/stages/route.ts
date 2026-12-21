@@ -106,7 +106,7 @@ export async function GET(request: Request) {
   }
 
   const admin = createAdminClient();
-  const [dispRes, cutRes, sjRes, recRes, costRes] = await Promise.all([
+  const [dispRes, cutRes, sjRes, recRes, costRes, allocRes] = await Promise.all([
     admin
       .from("production_dispatches")
       .select("*, production_vendors ( id, name, pic_name, phone, address ), fabric_items ( fabric_code, name, color, unit ), delivery_orders ( id, sj_number, status )")
@@ -137,6 +137,12 @@ export async function GET(request: Request) {
       .eq("organization_id", orgId)
       .eq("production_order_id", poId)
       .order("created_at", { ascending: false }),
+    admin
+      .from("production_sewing_allocations")
+      .select("*, production_vendors ( id, name )")
+      .eq("organization_id", orgId)
+      .eq("production_order_id", poId)
+      .order("created_at", { ascending: true }),
   ]);
 
   const dispatches = dispRes.data ?? [];
@@ -153,6 +159,7 @@ export async function GET(request: Request) {
     deliveryOrders,
     receivings: recRes.data ?? [],
     costs: costRes.data ?? [],
+    sewingAllocations: allocRes.error ? [] : allocRes.data ?? [],
   });
 }
 
@@ -206,7 +213,7 @@ export async function POST(request: Request) {
     if (!cutter) return NextResponse.json({ error: "Vendor pemotong tidak ditemukan" }, { status: 404 });
 
     const fabricId = d.fabric_id ?? po.fabric_id;
-    const [{ data: bal }, { data: fabric }] = await Promise.all([
+    const [{ data: bal }, { data: fabric }, { data: poResv }] = await Promise.all([
       admin
         .from("fabric_balances")
         .select("*")
@@ -214,12 +221,21 @@ export async function POST(request: Request) {
         .eq("organization_id", orgId)
         .maybeSingle(),
       admin.from("fabric_items").select("*").eq("id", fabricId).single(),
+      admin
+        .from("production_order_fabric_reservations")
+        .select("*")
+        .eq("production_order_id", po.id)
+        .eq("fabric_id", fabricId)
+        .maybeSingle(),
     ]);
 
-    const avail = Number(bal?.available_qty ?? 0) + Number(bal?.reserved_qty ?? 0);
-    if (avail < d.qty_sent) {
+    const poReservedRem = poResv
+      ? Math.max(0, Number(poResv.reserved_qty) - Number(poResv.dispatched_qty) - Number(poResv.released_qty))
+      : Math.max(0, Number(po.allocated_fabric_qty ?? 0) - Number(po.dispatched_fabric_qty ?? 0));
+    const availForThisPo = Number(bal?.available_qty ?? 0) + Math.min(poReservedRem, Number(bal?.reserved_qty ?? 0));
+    if (availForThisPo < d.qty_sent) {
       return NextResponse.json(
-        { error: `Stok kain tidak mencukupi (tersedia+alokasi: ${avail} ${fabric?.unit ?? "meter"}, diminta: ${d.qty_sent})` },
+        { error: `Stok kain tidak mencukupi (tersedia+reserve PO ini: ${availForThisPo} roll, diminta: ${d.qty_sent} roll)` },
         { status: 400 }
       );
     }
@@ -240,7 +256,7 @@ export async function POST(request: Request) {
       vendor_id: cutter.id,
       fabric_id: fabricId,
       qty_sent: d.qty_sent,
-      unit: fabric?.unit ?? "meter",
+      unit: "roll",
       target_qty: po.target_qty,
       sender_pic: ctx.profile.full_name,
       receiver_pic: cutter.pic_name ?? cutter.name,
@@ -286,7 +302,7 @@ export async function POST(request: Request) {
           sku: po.po_number,
           variant_info: fabric?.color ?? null,
           quantity: d.qty_sent,
-          unit: fabric?.unit ?? "meter",
+          unit: "roll",
           notes: `Pemotongan untuk PO ${po.po_number}`,
         },
       ],
@@ -310,7 +326,7 @@ export async function POST(request: Request) {
       organization_id: orgId,
       production_order_id: po.id,
       event_type: "CUTTING_DISPATCH_REQUESTED",
-      event_label: `Permintaan kirim kain ke Pemotong ${cutter.name} (${d.qty_sent} ${fabric?.unit ?? "meter"}) · SJ ${sj.sj_number} (Menunggu Verifikasi)`,
+      event_label: `Permintaan kirim kain ke Pemotong ${cutter.name} (${d.qty_sent} roll) · SJ ${sj.sj_number} (Menunggu Verifikasi)`,
       quantity: d.qty_sent,
       actor_id: ctx.profile.id,
       notes: d.notes ?? null,
@@ -357,15 +373,26 @@ export async function POST(request: Request) {
     const stage = dispatch.stage ?? "CUTTING";
 
     if (stage === "CUTTING") {
-      const { data: bal } = await admin
-        .from("fabric_balances")
-        .select("*")
-        .eq("fabric_id", dispatch.fabric_id)
-        .eq("organization_id", orgId)
-        .single();
+      const [{ data: bal }, { data: poResv }] = await Promise.all([
+        admin
+          .from("fabric_balances")
+          .select("*")
+          .eq("fabric_id", dispatch.fabric_id)
+          .eq("organization_id", orgId)
+          .single(),
+        admin
+          .from("production_order_fabric_reservations")
+          .select("*")
+          .eq("production_order_id", po.id)
+          .eq("fabric_id", dispatch.fabric_id)
+          .maybeSingle(),
+      ]);
 
       const qty = Number(dispatch.qty_sent);
-      const fromReserved = Math.min(qty, Math.max(0, Number(po.allocated_fabric_qty) - Number(po.dispatched_fabric_qty)), Number(bal?.reserved_qty ?? 0));
+      const poResvRem = poResv
+        ? Math.max(0, Number(poResv.reserved_qty) - Number(poResv.dispatched_qty) - Number(poResv.released_qty))
+        : Math.max(0, Number(po.allocated_fabric_qty) - Number(po.dispatched_fabric_qty));
+      const fromReserved = Math.min(qty, poResvRem, Number(bal?.reserved_qty ?? 0));
       const fromAvailable = qty - fromReserved;
       if (!bal || Number(bal.available_qty) < fromAvailable) {
         return NextResponse.json({ error: "Stok kain available tidak mencukupi saat verifikasi pengiriman" }, { status: 400 });
@@ -380,6 +407,16 @@ export async function POST(request: Request) {
           updated_at: nowIso,
         })
         .eq("fabric_id", dispatch.fabric_id);
+
+      if (poResv && fromReserved > 0) {
+        await admin
+          .from("production_order_fabric_reservations")
+          .update({
+            dispatched_qty: Number(poResv.dispatched_qty) + fromReserved,
+            updated_at: nowIso,
+          })
+          .eq("id", poResv.id);
+      }
 
       await admin.from("fabric_movements").insert({
         organization_id: orgId,
@@ -408,29 +445,12 @@ export async function POST(request: Request) {
         .eq("id", po.id);
     } else {
       const pcsQty = Number(dispatch.pcs_qty ?? 0);
-      const itemsSnap = Array.isArray(dispatch.items_snapshot) ? dispatch.items_snapshot : [];
-      for (const itemSnap of itemsSnap as Array<{ production_order_item_id: string; pcs_qty: number }>) {
-        const { data: poItem } = await admin
-          .from("production_order_items")
-          .select("cmt_dispatched_qty")
-          .eq("id", itemSnap.production_order_item_id)
-          .single();
-        if (poItem) {
-          await admin
-            .from("production_order_items")
-            .update({
-              cmt_dispatched_qty: Number(poItem.cmt_dispatched_qty ?? 0) + Number(itemSnap.pcs_qty ?? 0),
-            })
-            .eq("id", itemSnap.production_order_item_id);
-        }
-      }
-
+      const alreadyReceived = Number(po.good_received_qty ?? 0) + Number(po.defect_qty ?? 0) + Number(po.shortage_qty ?? 0);
       await admin
         .from("production_orders")
         .update({
-          cmt_dispatched_qty: Number(po.cmt_dispatched_qty ?? 0) + pcsQty,
           in_production_qty: Number(po.in_production_qty ?? 0) + pcsQty,
-          status: "IN_PRODUCTION",
+          status: alreadyReceived > 0 ? "PARTIALLY_RECEIVED" : "IN_PRODUCTION",
           updated_at: nowIso,
         })
         .eq("id", po.id);
@@ -520,16 +540,13 @@ export async function POST(request: Request) {
       : d.leftover_fabric_qty;
 
     const totalCutPcs = d.sku_results.reduce((s, r) => s + r.cut_completed_qty, 0);
-    const hasDiscrepancy =
-      effDamagedQty > 0 ||
-      effMissingQty > 0 ||
-      (d.is_finalized && totalCutPcs < Number(po.target_qty));
+    const hasDiscrepancy = effDamagedQty > 0 || effMissingQty > 0;
 
     if (d.is_finalized && hasDiscrepancy && (!d.discrepancy_confirmed || !d.discrepancy_reason?.trim())) {
       return NextResponse.json(
         {
           error:
-            "Terdapat selisih pemotongan (kain rusak/hilang atau hasil potong < target). Wajib isi alasan selisih dan centang konfirmasi sebelum menyelesaikan pemotongan.",
+            "Terdapat kain rusak/hilang saat pemotongan. Wajib isi alasan selisih dan centang konfirmasi sebelum menyelesaikan pemotongan.",
         },
         { status: 400 }
       );
@@ -565,11 +582,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: verErr.message }, { status: 400 });
     }
 
-    // Update per-SKU cut_completed_qty
+    // Update per-SKU cut_completed_qty and sync target_qty to actual cut result (Spec §3.2)
     for (const r of d.sku_results) {
       await admin
         .from("production_order_items")
-        .update({ cut_completed_qty: r.cut_completed_qty })
+        .update({
+          cut_completed_qty: r.cut_completed_qty,
+          target_qty: r.cut_completed_qty,
+        })
         .eq("id", r.production_order_item_id)
         .eq("production_order_id", po.id);
     }
@@ -651,9 +671,43 @@ export async function POST(request: Request) {
       }
     }
 
+    // Recalculate estimated cutting & sewing costs from actual cut pcs using product tariffs
+    const poItemsList = (po.production_order_items ?? []) as Array<{ id: string; variant_id: string }>;
+    const variantIds = Array.from(new Set(poItemsList.map((it) => it.variant_id)));
+    const [{ data: varRows }, { data: tariffSetting }] = await Promise.all([
+      variantIds.length > 0
+        ? admin.from("product_variants").select("id, product_id").in("id", variantIds)
+        : Promise.resolve({ data: [] as Array<{ id: string; product_id: string }> }),
+      admin
+        .from("platform_settings")
+        .select("setting_value")
+        .eq("organization_id", orgId)
+        .eq("setting_key", "production_tariffs")
+        .maybeSingle(),
+    ]);
+    const varProdMap = new Map((varRows ?? []).map((v) => [v.id, v.product_id]));
+    const tariffsMap =
+      (tariffSetting?.setting_value as { tariffs?: Record<string, { cutting_rate: number; sewing_rate: number }> } | null)
+        ?.tariffs ?? {};
+    const cutByItemId = new Map(d.sku_results.map((r) => [r.production_order_item_id, r.cut_completed_qty]));
+    let estCutting = 0;
+    let estSewing = 0;
+    for (const it of poItemsList) {
+      const cutQty = Number(cutByItemId.get(it.id) ?? 0);
+      const pid = varProdMap.get(it.variant_id);
+      const t = pid ? tariffsMap[pid] : undefined;
+      if (t && cutQty > 0) {
+        estCutting += cutQty * Number(t.cutting_rate || 0);
+        estSewing += cutQty * Number(t.sewing_rate || 0);
+      }
+    }
+
     const totalAccountedOut = effUsedQty + effDamagedQty + effMissingQty + effLeftoverQty;
     const poUpdates: Record<string, unknown> = {
       cut_completed_qty: totalCutPcs,
+      target_qty: totalCutPcs,
+      estimated_cutting_cost: estCutting,
+      estimated_sewing_cost: estSewing,
       consumed_fabric_qty: Number(po.consumed_fabric_qty ?? 0) + effUsedQty,
       cutting_damaged_fabric_qty: Number(po.cutting_damaged_fabric_qty ?? 0) + effDamagedQty,
       cutting_missing_fabric_qty: Number(po.cutting_missing_fabric_qty ?? 0) + effMissingQty,
@@ -863,11 +917,57 @@ export async function POST(request: Request) {
   });
 
   await admin.from("production_dispatches").update({ delivery_order_id: sj.id }).eq("id", dispatch.id);
+
+  // Immediately lock allocated quantities per SKU & per Vendor in production_sewing_allocations (Spec §4)
+  for (const itemReq of d.items) {
+    const poItem = poItemsMap.get(itemReq.production_order_item_id);
+    if (poItem) {
+      await admin
+        .from("production_order_items")
+        .update({
+          cmt_dispatched_qty: Number(poItem.cmt_dispatched_qty ?? 0) + itemReq.pcs_qty,
+        })
+        .eq("id", itemReq.production_order_item_id);
+    }
+
+    const { data: existingAlloc } = await admin
+      .from("production_sewing_allocations")
+      .select("id, allocated_qty")
+      .eq("production_order_item_id", itemReq.production_order_item_id)
+      .eq("vendor_id", cmtVendor.id)
+      .maybeSingle();
+
+    if (existingAlloc) {
+      await admin
+        .from("production_sewing_allocations")
+        .update({
+          allocated_qty: Number(existingAlloc.allocated_qty) + itemReq.pcs_qty,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", existingAlloc.id);
+    } else {
+      await admin.from("production_sewing_allocations").insert({
+        organization_id: orgId,
+        production_order_id: po.id,
+        production_order_item_id: itemReq.production_order_item_id,
+        vendor_id: cmtVendor.id,
+        allocated_qty: itemReq.pcs_qty,
+        notes: d.notes ?? null,
+        created_by: ctx.profile.id,
+      });
+    }
+  }
+
+  const poAlreadyReceived =
+    Number(po.good_received_qty ?? 0) +
+    Number(po.defect_qty ?? 0) +
+    Number(po.shortage_qty ?? 0);
   await admin
     .from("production_orders")
     .update({
-      vendor_id: cmtVendor.id,
-      status: "CMT_PENDING_VERIFY",
+      vendor_id: po.vendor_id ?? cmtVendor.id,
+      cmt_dispatched_qty: Number(po.cmt_dispatched_qty ?? 0) + totalCmtSendPcs,
+      status: poAlreadyReceived > 0 ? "PARTIALLY_RECEIVED" : "CMT_PENDING_VERIFY",
       updated_at: new Date().toISOString(),
     })
     .eq("id", po.id);

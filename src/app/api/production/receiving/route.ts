@@ -15,6 +15,8 @@ const receivingSchema = z.object({
     .array(
       z.object({
         production_order_item_id: z.string().uuid(),
+        sewing_allocation_id: z.string().uuid().optional().nullable(),
+        vendor_id: z.string().uuid().optional().nullable(),
         sent_by_vendor_qty: z.coerce.number().int().min(0),
         received_qty: z.coerce.number().int().min(0),
         good_qty: z.coerce.number().int().min(0),
@@ -135,16 +137,53 @@ export async function POST(request: Request) {
 
       if (!poItem) continue;
 
-      const rem = Math.max(
-        0,
-        Number(poItem.target_qty) -
-          (Number(poItem.good_received_qty) + Number(poItem.defect_qty ?? 0) + Number(poItem.shortage_qty ?? 0))
-      );
-      if (it.good_qty + it.defect_qty + it.shortage_qty > rem) {
-        return NextResponse.json(
-          { error: `Kuantitas penerimaan SKU ${poItem.sku} melebihi sisa (${rem})` },
-          { status: 400 }
+      if (it.sewing_allocation_id) {
+        const { data: alloc } = await admin
+          .from("production_sewing_allocations")
+          .select("*")
+          .eq("id", it.sewing_allocation_id)
+          .eq("production_order_id", d.production_order_id)
+          .eq("production_order_item_id", poItem.id)
+          .maybeSingle();
+
+        if (!alloc) {
+          return NextResponse.json(
+            { error: `Alokasi vendor jahit tidak ditemukan untuk SKU ${poItem.sku}` },
+            { status: 400 }
+          );
+        }
+        const allocRem = Math.max(
+          0,
+          Number(alloc.allocated_qty) -
+            (Number(alloc.good_received_qty) + Number(alloc.defect_qty ?? 0) + Number(alloc.shortage_qty ?? 0))
         );
+        if (it.good_qty + it.defect_qty + it.shortage_qty > allocRem) {
+          return NextResponse.json(
+            { error: `Penerimaan SKU ${poItem.sku} melebihi sisa alokasi vendor (${allocRem})` },
+            { status: 400 }
+          );
+        }
+        await admin
+          .from("production_sewing_allocations")
+          .update({
+            good_received_qty: Number(alloc.good_received_qty) + it.good_qty,
+            defect_qty: Number(alloc.defect_qty ?? 0) + it.defect_qty,
+            shortage_qty: Number(alloc.shortage_qty ?? 0) + it.shortage_qty,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", alloc.id);
+      } else {
+        const rem = Math.max(
+          0,
+          Math.max(Number(poItem.cmt_dispatched_qty ?? 0), Number(poItem.cut_completed_qty ?? 0), Number(poItem.target_qty ?? 0)) -
+            (Number(poItem.good_received_qty) + Number(poItem.defect_qty ?? 0) + Number(poItem.shortage_qty ?? 0))
+        );
+        if (it.good_qty + it.defect_qty + it.shortage_qty > rem) {
+          return NextResponse.json(
+            { error: `Kuantitas penerimaan SKU ${poItem.sku} melebihi sisa (${rem})` },
+            { status: 400 }
+          );
+        }
       }
 
       if (it.good_qty > 0) {
@@ -217,11 +256,16 @@ export async function POST(request: Request) {
       totalShortage += it.shortage_qty;
     }
 
+    const effDenom = Math.max(
+      Number(po.cmt_dispatched_qty ?? 0),
+      Number(po.cut_completed_qty ?? 0),
+      Number(po.target_qty ?? 0)
+    );
     const nextGood = Number(po.good_received_qty ?? 0) + totalGood;
     const nextDefect = Number(po.defect_qty ?? 0) + totalDefect;
     const nextShortage = Number(po.shortage_qty ?? 0) + totalShortage;
     const nextStatus =
-      nextGood + nextDefect + nextShortage >= Number(po.target_qty)
+      effDenom > 0 && nextGood + nextDefect + nextShortage >= effDenom
         ? "RECEIVED_BY_WAREHOUSE"
         : "PARTIALLY_RECEIVED";
 
