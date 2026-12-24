@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/db/server";
 import { getUserPlatformContext } from "@/lib/core/context";
 import { recordAuditLog } from "@/lib/core/audit";
+import { computePoMetricsFromChildren, derivePoStatusFromMetrics, syncProductionOrderInDb } from "@/lib/production/sync";
 
 const createOrderSchema = z.object({
   idempotency_key: z.string().trim().max(120).optional().nullable(),
@@ -111,16 +112,63 @@ export async function GET(request: Request) {
   }
 
   let orders = (data ?? []).map((o) => {
-    const items = ((o.production_order_items ?? []) as Array<Record<string, unknown>>).map((it) => ({
-      ...it,
-      fabric_items: it.fabric_id ? fabricMap.get(String(it.fabric_id)) ?? null : null,
-    }));
+    const poAllocs = (allocByPo.get(o.id) ?? []) as Array<{
+      id: string;
+      production_order_id: string;
+      production_order_item_id: string;
+      vendor_id: string;
+      vendor_name: string;
+      allocated_qty: number;
+      good_received_qty: number;
+      defect_qty: number;
+      shortage_qty: number;
+      notes?: string | null;
+    }>;
+    const allocSumByItem = new Map<string, number>();
+    for (const a of poAllocs) {
+      allocSumByItem.set(
+        a.production_order_item_id,
+        (allocSumByItem.get(a.production_order_item_id) ?? 0) + Number(a.allocated_qty ?? 0)
+      );
+    }
+    const items = ((o.production_order_items ?? []) as Array<Record<string, unknown>>).map((it) => {
+      const itemId = String(it.id);
+      const syncedAlloc = poAllocs.length > 0 ? (allocSumByItem.get(itemId) ?? 0) : Number(it.cmt_dispatched_qty ?? 0);
+      return {
+        ...it,
+        cmt_dispatched_qty: syncedAlloc,
+        fabric_items: it.fabric_id ? fabricMap.get(String(it.fabric_id)) ?? null : null,
+      };
+    });
+    const metrics = computePoMetricsFromChildren(items, poAllocs, o);
+    const derivedStatus = derivePoStatusFromMetrics({
+      currentStatus: String(o.status),
+      hasFinalizedCutting: Boolean(o.cutting_completed_at),
+      hasVerifiedCuttingDispatch: Number(o.cutting_sent_fabric_qty ?? 0) > 0,
+      hasPendingCuttingDispatch: o.status === "CUTTING_PENDING_VERIFY",
+      hasAllocations: poAllocs.length > 0,
+      metrics,
+    });
     return {
       ...o,
+      estimated_fabric_qty: metrics.rollTotal,
+      target_qty: metrics.targetTotal,
+      cut_completed_qty: metrics.cutTotal,
+      cmt_dispatched_qty: metrics.allocatedTotal,
+      in_production_qty: metrics.inProductionTotal,
+      completed_sewing_qty: metrics.completedSewingTotal,
+      good_received_qty: metrics.goodTotal,
+      defect_qty: metrics.defectTotal,
+      shortage_qty: metrics.shortageTotal,
+      status: derivedStatus,
       production_order_items: items,
-      production_vendors: o.vendor_id ? vendorMap.get(o.vendor_id) ?? null : null,
+      production_vendors: o.vendor_id
+        ? vendorMap.get(o.vendor_id) ?? null
+        : poAllocs.length > 0
+        ? vendorMap.get(poAllocs[0].vendor_id) ?? null
+        : null,
       cutter_vendor: o.cutter_vendor_id ? vendorMap.get(o.cutter_vendor_id) ?? null : null,
-      sewing_allocations: allocByPo.get(o.id) ?? [],
+      sewing_allocations: poAllocs,
     };
   });
 
@@ -280,10 +328,13 @@ export async function POST(request: Request) {
     .select()
     .single();
 
-  if (ordErr && (ordErr.message.includes("cutter_vendor_id") || ordErr.message.includes("estimated_cutting_cost"))) {
+  if (ordErr && (ordErr.message.includes("estimated_cutting_cost") || ordErr.message.includes("estimated_sewing_cost"))) {
     const retry = await admin
       .from("production_orders")
-      .insert(basePayload)
+      .insert({
+        ...basePayload,
+        cutter_vendor_id: d.cutter_vendor_id,
+      })
       .select()
       .single();
     order = retry.data;
@@ -528,16 +579,23 @@ export async function PATCH(request: Request) {
   } else if (action === "update_sewing_progress") {
     const completedAdd = Number(quantity ?? 0);
     if (completedAdd <= 0) return NextResponse.json({ error: "Jumlah selesai harus > 0" }, { status: 400 });
-    const newCompleted = Math.min(order.target_qty, Number(order.completed_sewing_qty) + completedAdd);
-    const remainingInProd = Math.max(0, order.target_qty - newCompleted);
-    const nextStatus = newCompleted >= order.target_qty ? "COMPLETED" : "PARTIALLY_COMPLETED";
+    const metrics = await syncProductionOrderInDb(admin, id, orgId);
+    const effectiveDenom = metrics?.denom ?? Number(order.target_qty ?? 0);
+    if (effectiveDenom <= 0) {
+      return NextResponse.json(
+        { error: "Hasil cutting belum dicatat. Selesaikan tahap pemotongan terlebih dahulu." },
+        { status: 400 }
+      );
+    }
+    const baseCompleted = metrics?.completedSewingTotal ?? Number(order.completed_sewing_qty ?? 0);
+    const newCompleted = Math.min(effectiveDenom, baseCompleted + completedAdd);
+    const remainingInProd = Math.max(0, effectiveDenom - newCompleted);
 
     await admin
       .from("production_orders")
       .update({
         completed_sewing_qty: newCompleted,
         in_production_qty: remainingInProd,
-        status: nextStatus,
         updated_at: new Date().toISOString(),
       })
       .eq("id", id);
@@ -545,8 +603,8 @@ export async function PATCH(request: Request) {
     await admin.from("production_order_events").insert({
       organization_id: orgId,
       production_order_id: id,
-      event_type: nextStatus,
-      event_label: `Penjahitan selesai +${completedAdd} pcs (Total selesai: ${newCompleted}/${order.target_qty})`,
+      event_type: "SEWING_PROGRESS",
+      event_label: `Penjahitan selesai +${completedAdd} pcs (Total selesai: ${newCompleted}/${effectiveDenom})`,
       quantity: completedAdd,
       actor_id: ctx.profile.id,
       notes: notes ?? null,

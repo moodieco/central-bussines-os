@@ -85,7 +85,7 @@ export function ArchivedProductsManager({
         description="Produk yang diarsipkan tidak muncul di daftar aktif, namun riwayat stok dan keuangannya tetap aman."
         actions={
           <Link
-            href="/products"
+            href="/production/products"
             className={buttonVariants({ variant: "outline", size: "sm" })}
           >
             <ArrowLeft className="h-3.5 w-3.5" />

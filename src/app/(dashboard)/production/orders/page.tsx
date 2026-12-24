@@ -7,7 +7,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmActionDialog, DateInputDDMMYY } from "@/components/kit/confirm-dialog";
-import { formatDate, formatIDR } from "@/lib/core/format";
+import { formatDate } from "@/lib/core/format";
+import { MotionModal } from "@/components/motion/MotionPrimitives";
+import { computePoMetricsFromChildren } from "@/lib/production/sync";
 import {
   ProductionOrderWorkflowModal,
   type PoRow,
@@ -78,17 +80,58 @@ function getFabricAvailable(f?: FabricOpt | null): number {
 }
 
 function getPoDenominators(o: PoRow) {
-  const cutTotal = Number(o.cut_completed_qty ?? 0);
-  const cmtTotal = Number(o.cmt_dispatched_qty ?? 0);
-  const targetTotal = Number(o.target_qty ?? 0);
-  const denom = Math.max(cmtTotal, cutTotal, targetTotal);
-  const good = Number(o.good_received_qty || 0);
-  const defect = Number(o.defect_qty ?? 0);
-  const shortage = Number(o.shortage_qty ?? 0);
-  const receivedTotal = good + defect + shortage;
-  const remaining = Math.max(0, denom - receivedTotal);
-  const pct = denom > 0 ? Math.min(100, Math.round((receivedTotal / denom) * 100)) : 0;
-  return { cutTotal, cmtTotal, targetTotal, denom, good, defect, shortage, receivedTotal, remaining, pct };
+  const m = computePoMetricsFromChildren(
+    o.production_order_items ?? [],
+    o.sewing_allocations ?? [],
+    o
+  );
+  return {
+    rollTotal: m.rollTotal,
+    cutTotal: m.cutTotal,
+    cmtTotal: m.allocatedTotal,
+    unallocatedTotal: m.unallocatedTotal,
+    targetTotal: m.targetTotal,
+    denom: m.denom,
+    good: m.goodTotal,
+    defect: m.defectTotal,
+    shortage: m.shortageTotal,
+    receivedTotal: m.receivedTotal,
+    inProductionTotal: m.inProductionTotal,
+    remaining: m.remaining,
+    pct: m.pct,
+    allAllocDone: m.allAllocDone,
+  };
+}
+
+function getPoFabricSummary(o: PoRow): string {
+  const seen = new Map<string, string>();
+  for (const it of o.production_order_items ?? []) {
+    const f = it.fabric_items;
+    if (f?.name) {
+      const k = `${f.name}::${f.color}`;
+      if (!seen.has(k)) seen.set(k, `${f.name} (${f.color})`);
+    }
+  }
+  if (seen.size === 0 && o.fabric_items) {
+    return `${o.fabric_items.name} (${o.fabric_items.color})`;
+  }
+  const vals = Array.from(seen.values());
+  if (vals.length === 0) return "-";
+  if (vals.length === 1) return vals[0];
+  // Group colors under same fabric name if possible
+  const byName = new Map<string, string[]>();
+  for (const it of o.production_order_items ?? []) {
+    const f = it.fabric_items;
+    if (!f?.name) continue;
+    const list = byName.get(f.name) ?? [];
+    if (!list.includes(f.color)) list.push(f.color);
+    byName.set(f.name, list);
+  }
+  if (byName.size === 1) {
+    const [name, colors] = Array.from(byName.entries())[0];
+    return `${name} (${colors.join(", ")})`;
+  }
+  return vals.join(" · ");
 }
 
 function getCanonicalPoStatus(o: PoRow): {
@@ -100,18 +143,17 @@ function getCanonicalPoStatus(o: PoRow): {
     return {
       code: "CANCELLED",
       label: "Dibatalkan",
-      badgeClass: "bg-rose-500/15 text-rose-700 border-rose-400/50",
+      badgeClass: "bg-rose-500/15 text-rose-700 border-rose-400/50 dark:text-rose-300",
     };
   }
-  const { denom, receivedTotal } = getPoDenominators(o);
+  const d = getPoDenominators(o);
   const allocs = o.sewing_allocations ?? [];
-  const allAllocDone =
-    allocs.length > 0 &&
-    allocs.every((a) => a.good_received_qty + a.defect_qty + a.shortage_qty >= a.allocated_qty);
 
   if (
-    o.status === "RECEIVED_BY_WAREHOUSE" ||
-    (denom > 0 && receivedTotal >= denom && (allocs.length === 0 || allAllocDone))
+    d.denom > 0 &&
+    d.receivedTotal >= d.denom &&
+    d.unallocatedTotal === 0 &&
+    (allocs.length === 0 || d.allAllocDone)
   ) {
     return {
       code: "COMPLETED",
@@ -119,27 +161,21 @@ function getCanonicalPoStatus(o: PoRow): {
       badgeClass: "bg-emerald-600 text-white border-emerald-600 font-semibold",
     };
   }
-  if (o.status === "PARTIALLY_RECEIVED" || (receivedTotal > 0 && receivedTotal < denom)) {
+  if (d.receivedTotal > 0) {
     return {
       code: "PARTIALLY_RECEIVED",
-      label: `Partially Received (${receivedTotal}/${denom})`,
+      label: `Partially Received (${d.receivedTotal}/${d.denom})`,
       badgeClass: "bg-emerald-500/15 text-emerald-700 border-emerald-400/60 dark:text-emerald-300",
     };
   }
-  if (
-    ["CMT_PENDING_VERIFY", "SENT_TO_VENDOR", "IN_PRODUCTION", "PARTIALLY_COMPLETED", "COMPLETED"].includes(o.status) ||
-    Number(o.cmt_dispatched_qty ?? 0) > 0 ||
-    Number(o.in_production_qty ?? 0) > 0 ||
-    Number(o.completed_sewing_qty ?? 0) > 0 ||
-    allocs.length > 0
-  ) {
+  if (d.cmtTotal > 0 || allocs.length > 0) {
     return {
       code: "SEWING_IN_PROGRESS",
       label: "Sewing in Progress",
       badgeClass: "bg-sky-500/15 text-sky-700 border-sky-400/50 dark:text-sky-300",
     };
   }
-  if (o.status === "CUTTING_COMPLETED") {
+  if (d.cutTotal > 0 || o.status === "CUTTING_COMPLETED") {
     return {
       code: "CUTTING_COMPLETED",
       label: "Cutting Completed",
@@ -168,13 +204,13 @@ function getCanonicalPoStatus(o: PoRow): {
     return {
       code: "STOCK_WAIT",
       label: "Menunggu / Validasi Stok",
-      badgeClass: "bg-orange-500/15 text-orange-700 border-orange-400/50",
+      badgeClass: "bg-orange-500/15 text-orange-700 border-orange-400/50 dark:text-orange-300",
     };
   }
   return {
     code: "DRAFT",
     label: "Draft",
-    badgeClass: "bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 border-zinc-300 dark:border-zinc-700",
+    badgeClass: "bg-muted text-foreground border-border",
   };
 }
 
@@ -326,7 +362,7 @@ export default function ProductionOrdersPage() {
       target_date: "",
       cutter_vendor_id: cutterVendors[0]?.id ?? "",
       notes: "",
-      items: [{ fabric_key: "", fabric_id: "", estimated_fabric_qty: "1", variant_id: "" }],
+      items: [{ fabric_key: "", fabric_id: "", estimated_fabric_qty: "", variant_id: "" }],
     });
     setShowAdd(true);
   }
@@ -486,7 +522,7 @@ export default function ProductionOrdersPage() {
       const d = getPoDenominators(o);
       acc.planned += d.denom;
       acc.cuttingDone += d.cutTotal;
-      acc.sewing += Number(o.in_production_qty || 0);
+      acc.sewing += d.inProductionTotal;
       acc.received += d.good;
       acc.pending += d.remaining;
       return acc;
@@ -497,18 +533,12 @@ export default function ProductionOrdersPage() {
   const stageOrders = useMemo(() => {
     if (!selectedStageCard) return [];
     return filtered.filter((o) => {
-      if (selectedStageCard === "planned") return Number(o.target_qty || 0) > 0;
-      if (selectedStageCard === "cuttingDone") return Number(o.cut_completed_qty ?? 0) > 0;
-      if (selectedStageCard === "sewing") return Number(o.in_production_qty || 0) > 0;
-      if (selectedStageCard === "received") return Number(o.good_received_qty || 0) > 0;
-      const pend = Math.max(
-        0,
-        Number(o.target_qty || 0) -
-          Number(o.good_received_qty || 0) -
-          Number(o.defect_qty ?? 0) -
-          Number(o.shortage_qty ?? 0)
-      );
-      return pend > 0;
+      const d = getPoDenominators(o);
+      if (selectedStageCard === "planned") return d.denom > 0;
+      if (selectedStageCard === "cuttingDone") return d.cutTotal > 0;
+      if (selectedStageCard === "sewing") return d.inProductionTotal > 0;
+      if (selectedStageCard === "received") return d.good > 0;
+      return d.remaining > 0;
     });
   }, [filtered, selectedStageCard]);
 
@@ -590,22 +620,17 @@ export default function ProductionOrdersPage() {
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 {stageOrders.map((o) => {
+                  const d = getPoDenominators(o);
                   const qty =
                     selectedStageCard === "planned"
-                      ? o.target_qty
+                      ? d.denom
                       : selectedStageCard === "cuttingDone"
-                      ? o.cut_completed_qty ?? 0
+                      ? d.cutTotal
                       : selectedStageCard === "sewing"
-                      ? o.in_production_qty
+                      ? d.inProductionTotal
                       : selectedStageCard === "received"
-                      ? o.good_received_qty
-                      : Math.max(
-                          0,
-                          o.target_qty -
-                            Number(o.good_received_qty || 0) -
-                            Number(o.defect_qty ?? 0) -
-                            Number(o.shortage_qty ?? 0)
-                        );
+                      ? d.good
+                      : d.remaining;
                   return (
                     <button
                       key={o.id}
@@ -708,26 +733,20 @@ export default function ProductionOrdersPage() {
             <table className="w-full text-xs">
               <thead className="bg-muted/50 border-b border-border text-muted-foreground whitespace-nowrap">
                 <tr>
-                  <th className="text-left px-3 py-3 w-8" />
-                  <th className="text-left px-3 py-3">Kode PO</th>
-                  <th className="text-left px-3 py-3">Tgl Order</th>
-                  <th className="text-left px-3 py-3">Vendor Cutting</th>
-                  <th className="text-left px-3 py-3">Kain &amp; Warna</th>
-                  <th className="text-left px-3 py-3">Rincian SKU</th>
-                  <th className="text-right px-3 py-3">Roll</th>
-                  <th className="text-right px-3 py-3">Hasil Cutting</th>
-                  <th className="text-left px-3 py-3">Vendor Jahit &amp; Alokasi</th>
-                  <th className="text-right px-3 py-3">Diterima (Good/Defect)</th>
-                  <th className="text-right px-3 py-3">Sisa</th>
-                  <th className="text-right px-3 py-3">%</th>
+                  <th className="w-9 px-2 py-3" />
+                  <th className="text-left px-3 py-3">PO &amp; Tanggal</th>
+                  <th className="text-left px-3 py-3">Kain &amp; Roll</th>
+                  <th className="text-left px-3 py-3">Vendor</th>
+                  <th className="text-right px-3 py-3">Cutting</th>
+                  <th className="text-left px-3 py-3 min-w-[175px]">Alokasi / Diterima</th>
                   <th className="text-left px-3 py-3">Status</th>
-                  <th className="text-right px-4 py-3">Proses</th>
+                  <th className="text-right px-4 py-3">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
                 {section.list.length === 0 ? (
                   <tr>
-                    <td colSpan={14} className="px-4 py-8 text-center text-muted-foreground">
+                    <td colSpan={8} className="px-4 py-8 text-center text-muted-foreground">
                       {section.empty}
                     </td>
                   </tr>
@@ -741,23 +760,40 @@ export default function ProductionOrdersPage() {
                     const vendorAllocSummary = new Map<string, number>();
                     for (const al of allocs) {
                       const vName = al.vendor_name ?? al.production_vendors?.name ?? "Vendor";
-                      vendorAllocSummary.set(vName, (vendorAllocSummary.get(vName) ?? 0) + Number(al.allocated_qty || 0));
+                      vendorAllocSummary.set(
+                        vName,
+                        (vendorAllocSummary.get(vName) ?? 0) + Number(al.allocated_qty || 0)
+                      );
                     }
-                    if (vendorAllocSummary.size === 0 && o.production_vendors?.name && d.cmtTotal > 0) {
-                      vendorAllocSummary.set(o.production_vendors.name, d.cmtTotal);
-                    }
-                    const rollsUsed = Number(o.cutting_sent_fabric_qty ?? 0) || Number(o.dispatched_fabric_qty ?? 0) || Number(o.estimated_fabric_qty ?? 0);
+                    const defaultTab: "cutting" | "cmt" | "receiving" =
+                      d.cutTotal === 0
+                        ? "cutting"
+                        : d.unallocatedTotal > 0
+                        ? "cmt"
+                        : d.remaining > 0
+                        ? "cmt"
+                        : "receiving";
+                    const actionLabel =
+                      d.cutTotal === 0
+                        ? "Cutting"
+                        : d.unallocatedTotal > 0
+                        ? "Bagi Vendor"
+                        : st.code === "COMPLETED"
+                        ? "Detail"
+                        : "Kelola";
+                    const fabricText = getPoFabricSummary(o);
+
                     return (
                       <Fragment key={o.id}>
-                        <tr className="hover:bg-muted/20 whitespace-nowrap">
-                          <td className="px-2 py-2.5 text-center">
+                        <tr className="hover:bg-muted/20 transition-colors">
+                          <td className="px-2 py-3 text-center align-top">
                             <button
                               type="button"
                               onClick={() =>
                                 setExpandedPoIds((prev) => ({ ...prev, [o.id]: !prev[o.id] }))
                               }
                               className="inline-flex h-6 w-6 items-center justify-center rounded-md hover:bg-muted text-muted-foreground"
-                              title={isExpanded ? "Minimize rincian SKU" : "Expand rincian SKU"}
+                              title={isExpanded ? "Tutup rincian SKU" : "Lihat rincian SKU"}
                             >
                               {isExpanded ? (
                                 <ChevronDown className="h-3.5 w-3.5" />
@@ -766,97 +802,169 @@ export default function ProductionOrdersPage() {
                               )}
                             </button>
                           </td>
-                          <td className="px-3 py-2.5 font-mono font-bold text-xs">{o.po_number}</td>
-                          <td className="px-3 py-2.5 text-muted-foreground">{formatDate(o.order_date)}</td>
-                          <td className="px-3 py-2.5">{o.cutter_vendor?.name ?? "-"}</td>
-                          <td className="px-3 py-2.5">
-                            {o.fabric_items ? `${o.fabric_items.name} (${o.fabric_items.color})` : "-"}
+                          <td className="px-3 py-3 align-top whitespace-nowrap">
+                            <div className="font-mono font-bold text-xs text-foreground">
+                              {o.po_number}
+                            </div>
+                            <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-muted-foreground">
+                              <span>{formatDate(o.order_date)}</span>
+                              <span>·</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedPoIds((prev) => ({ ...prev, [o.id]: !prev[o.id] }))
+                                }
+                                className="font-medium text-primary hover:underline"
+                              >
+                                {items.length} SKU
+                              </button>
+                            </div>
                           </td>
-                          <td className="px-3 py-2.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedPoIds((prev) => ({ ...prev, [o.id]: !prev[o.id] }))
-                              }
-                              className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-0.5 text-[11px] font-medium hover:bg-muted"
-                            >
-                              {items.length} SKU {isExpanded ? "(Tutup)" : "(Lihat)"}
-                            </button>
+                          <td className="px-3 py-3 align-top max-w-[240px]">
+                            <div className="font-medium text-foreground truncate" title={fabricText}>
+                              {fabricText}
+                            </div>
+                            <div className="text-[11px] text-muted-foreground tabular-nums mt-0.5">
+                              {d.rollTotal} roll
+                            </div>
                           </td>
-                          <td className="px-3 py-2.5 text-right tabular-nums font-medium">
-                            {rollsUsed} roll
-                          </td>
-                          <td className="px-3 py-2.5 text-right font-semibold text-amber-600 tabular-nums">
-                            {d.cutTotal} pcs
-                          </td>
-                          <td className="px-3 py-2.5">
-                            {vendorAllocSummary.size === 0 ? (
-                              <span className="text-muted-foreground">Belum dialokasi</span>
-                            ) : (
-                              <div className="flex flex-wrap gap-1">
-                                {Array.from(vendorAllocSummary.entries()).map(([vName, qty]) => (
-                                  <Badge key={vName} variant="outline" className="text-[10px] font-normal">
-                                    {vName}: {qty} pcs
+                          <td className="px-3 py-3 align-top">
+                            <div className="text-[11px] text-muted-foreground whitespace-nowrap">
+                              Potong:{" "}
+                              <span className="text-foreground font-medium">
+                                {o.cutter_vendor?.name ?? "-"}
+                              </span>
+                            </div>
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {vendorAllocSummary.size > 0 ? (
+                                Array.from(vendorAllocSummary.entries()).map(([vName, qty]) => (
+                                  <Badge
+                                    key={vName}
+                                    variant="outline"
+                                    className="text-[10px] font-normal px-1.5 py-0"
+                                  >
+                                    {vName}: {qty}
                                   </Badge>
-                                ))}
-                              </div>
+                                ))
+                              ) : d.cutTotal > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setActivePo({ po: o, tab: "cmt" })}
+                                  className="inline-flex items-center rounded-md border border-dashed border-amber-500/70 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 transition-colors"
+                                >
+                                  + Pilih Vendor Jahit
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-muted-foreground">
+                                  Jahit: menunggu cutting
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3 align-top text-right whitespace-nowrap">
+                            {d.cutTotal > 0 ? (
+                              <span className="font-bold text-amber-600 dark:text-amber-400 tabular-nums">
+                                {d.cutTotal} pcs
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground">Belum</span>
                             )}
                           </td>
-                          <td className="px-3 py-2.5 text-right">
-                            <button
-                              type="button"
-                              onClick={() => setSkuDetailPo(o)}
-                              className="font-bold text-emerald-600 hover:underline tabular-nums"
-                              title="Klik untuk detail penerimaan per SKU"
-                            >
-                              {d.good}/{d.denom} pcs{d.defect > 0 ? ` (${d.defect} defect)` : ""}
-                            </button>
+                          <td className="px-3 py-3 align-top">
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-[11px] tabular-nums">
+                                <span className="text-muted-foreground">
+                                  Alokasi:{" "}
+                                  <strong className="text-sky-600 dark:text-sky-400">
+                                    {d.cmtTotal}/{d.cutTotal}
+                                  </strong>
+                                </span>
+                                <span className="font-bold">{d.pct}%</span>
+                              </div>
+                              <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full transition-all duration-300 ${
+                                    d.pct >= 100
+                                      ? "bg-emerald-600"
+                                      : d.good > 0
+                                      ? "bg-emerald-500"
+                                      : d.cmtTotal > 0
+                                      ? "bg-sky-500"
+                                      : "bg-amber-500"
+                                  }`}
+                                  style={{
+                                    width: `${
+                                      d.good > 0
+                                        ? d.pct
+                                        : d.cutTotal > 0 && d.cmtTotal > 0
+                                        ? Math.min(100, Math.round((d.cmtTotal / d.cutTotal) * 100))
+                                        : 0
+                                    }%`,
+                                  }}
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setSkuDetailPo(o)}
+                                className="flex items-center justify-between w-full text-[11px] tabular-nums hover:underline"
+                                title="Klik untuk detail penerimaan per SKU"
+                              >
+                                <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                                  Diterima: {d.good}/{d.denom}
+                                  {d.defect > 0 ? ` (${d.defect} def)` : ""}
+                                </span>
+                                <span className="text-rose-600 dark:text-rose-400 font-medium">
+                                  Sisa {d.remaining}
+                                </span>
+                              </button>
+                            </div>
                           </td>
-                          <td className="px-3 py-2.5 text-right font-semibold text-rose-600 tabular-nums">
-                            {d.remaining} pcs
-                          </td>
-                          <td className="px-3 py-2.5 text-right tabular-nums font-semibold">
-                            {d.pct}%
-                          </td>
-                          <td className="px-3 py-2.5">
+                          <td className="px-3 py-3 align-top whitespace-nowrap">
                             <span
                               className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] whitespace-nowrap ${st.badgeClass}`}
                             >
                               {st.label}
                             </span>
                           </td>
-                          <td className="px-4 py-2.5 text-right">
+                          <td className="px-4 py-3 align-top text-right whitespace-nowrap">
                             <Button
                               size="sm"
-                              variant="outline"
-                              onClick={() => setActivePo({ po: o, tab: "cutting" })}
+                              variant={d.unallocatedTotal > 0 ? "default" : "outline"}
+                              onClick={() => setActivePo({ po: o, tab: defaultTab })}
                             >
-                              Kelola Proses
+                              {actionLabel}
                             </Button>
                           </td>
                         </tr>
                         {isExpanded && (
-                          <tr className="bg-muted/25">
-                            <td colSpan={14} className="px-6 py-3">
-                              <div className="rounded-lg border border-border/80 bg-background overflow-x-auto">
+                          <tr className="bg-muted/20">
+                            <td colSpan={8} className="px-6 py-3">
+                              <div className="rounded-xl border border-border bg-background overflow-x-auto">
                                 <table className="w-full text-[11px]">
                                   <thead className="bg-muted/40 border-b border-border text-muted-foreground whitespace-nowrap">
                                     <tr>
-                                      <th className="text-left px-3 py-1.5">SKU</th>
-                                      <th className="text-left px-3 py-1.5">Produk &amp; Size</th>
-                                      <th className="text-left px-3 py-1.5">Kain &amp; Warna</th>
-                                      <th className="text-right px-3 py-1.5">Roll</th>
-                                      <th className="text-right px-3 py-1.5">Hasil Cutting</th>
-                                      <th className="text-left px-3 py-1.5">Alokasi Vendor</th>
-                                      <th className="text-right px-3 py-1.5">Good</th>
-                                      <th className="text-right px-3 py-1.5">Defect</th>
-                                      <th className="text-right px-3 py-1.5">Sisa</th>
+                                      <th className="text-left px-3 py-2">SKU</th>
+                                      <th className="text-left px-3 py-2">Produk · Warna · Size</th>
+                                      <th className="text-left px-3 py-2">Kain</th>
+                                      <th className="text-right px-3 py-2">Roll</th>
+                                      <th className="text-right px-3 py-2">Cutting</th>
+                                      <th className="text-left px-3 py-2">Vendor Jahit</th>
+                                      <th className="text-right px-3 py-2">Good</th>
+                                      <th className="text-right px-3 py-2">Defect</th>
+                                      <th className="text-right px-3 py-2">Sisa</th>
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-border/50">
                                     {items.map((it) => {
+                                      const itemAllocs = allocs.filter(
+                                        (a) => a.production_order_item_id === it.id
+                                      );
+                                      const itemAllocSum =
+                                        itemAllocs.length > 0
+                                          ? itemAllocs.reduce((s, a) => s + Number(a.allocated_qty || 0), 0)
+                                          : Number(it.cmt_dispatched_qty ?? 0);
                                       const itemDenom = Math.max(
-                                        Number(it.cmt_dispatched_qty ?? 0),
+                                        itemAllocSum,
                                         Number(it.cut_completed_qty ?? 0),
                                         Number(it.target_qty ?? 0)
                                       );
@@ -865,45 +973,80 @@ export default function ProductionOrdersPage() {
                                         Number(it.defect_qty ?? 0) +
                                         Number(it.shortage_qty ?? 0);
                                       const itemRem = Math.max(0, itemDenom - itemRcv);
-                                      const itemAllocs = allocs.filter((a) => a.production_order_item_id === it.id);
                                       const itFab = it.fabric_items ?? o.fabric_items;
                                       return (
                                         <tr key={it.id} className="whitespace-nowrap">
-                                          <td className="px-3 py-1.5 font-mono font-medium">{it.sku}</td>
-                                          <td className="px-3 py-1.5">
+                                          <td className="px-3 py-2 font-mono font-medium">{it.sku}</td>
+                                          <td className="px-3 py-2">
                                             {it.product_name} ({it.color}/{it.size})
                                           </td>
-                                          <td className="px-3 py-1.5">
+                                          <td className="px-3 py-2 text-muted-foreground">
                                             {itFab ? `${itFab.name} (${itFab.color})` : "-"}
                                           </td>
-                                          <td className="px-3 py-1.5 text-right tabular-nums">
+                                          <td className="px-3 py-2 text-right tabular-nums">
                                             {it.estimated_fabric_qty ?? 0} roll
                                           </td>
-                                          <td className="px-3 py-1.5 text-right tabular-nums text-amber-600 font-medium">
+                                          <td className="px-3 py-2 text-right tabular-nums text-amber-600 dark:text-amber-400 font-semibold">
                                             {it.cut_completed_qty ?? 0} pcs
                                           </td>
-                                          <td className="px-3 py-1.5">
+                                          <td className="px-3 py-2">
                                             {itemAllocs.length > 0 ? (
-                                              itemAllocs
-                                                .map((a) => `${a.vendor_name ?? a.production_vendors?.name ?? "Vendor"}: ${a.allocated_qty}`)
-                                                .join(", ")
+                                              <div className="flex flex-wrap gap-1">
+                                                {itemAllocs.map((a) => (
+                                                  <Badge
+                                                    key={a.id}
+                                                    variant="outline"
+                                                    className="text-[10px] font-normal px-1.5 py-0"
+                                                  >
+                                                    {a.vendor_name ?? a.production_vendors?.name ?? "Vendor"}:{" "}
+                                                    {a.allocated_qty}
+                                                  </Badge>
+                                                ))}
+                                              </div>
                                             ) : (
-                                              <span>{it.cmt_dispatched_qty ?? 0} pcs</span>
+                                              <span className="text-muted-foreground">
+                                                {itemAllocSum > 0 ? `${itemAllocSum} pcs` : "Belum dibagi"}
+                                              </span>
                                             )}
                                           </td>
-                                          <td className="px-3 py-1.5 text-right tabular-nums text-emerald-600 font-semibold">
+                                          <td className="px-3 py-2 text-right tabular-nums text-emerald-600 dark:text-emerald-400 font-semibold">
                                             {it.good_received_qty} pcs
                                           </td>
-                                          <td className="px-3 py-1.5 text-right tabular-nums text-rose-600">
+                                          <td className="px-3 py-2 text-right tabular-nums text-rose-600">
                                             {it.defect_qty ?? 0} pcs
                                           </td>
-                                          <td className="px-3 py-1.5 text-right tabular-nums font-semibold">
+                                          <td className="px-3 py-2 text-right tabular-nums font-semibold">
                                             {itemRem} pcs
                                           </td>
                                         </tr>
                                       );
                                     })}
                                   </tbody>
+                                  <tfoot className="bg-muted/40 border-t border-border font-bold whitespace-nowrap">
+                                    <tr>
+                                      <td colSpan={3} className="px-3 py-2">
+                                        TOTAL ({items.length} SKU)
+                                      </td>
+                                      <td className="px-3 py-2 text-right tabular-nums">
+                                        {d.rollTotal} roll
+                                      </td>
+                                      <td className="px-3 py-2 text-right tabular-nums text-amber-600 dark:text-amber-400">
+                                        {d.cutTotal} pcs
+                                      </td>
+                                      <td className="px-3 py-2 text-sky-600 dark:text-sky-400 tabular-nums">
+                                        {d.cmtTotal}/{d.cutTotal} pcs
+                                      </td>
+                                      <td className="px-3 py-2 text-right tabular-nums text-emerald-600 dark:text-emerald-400">
+                                        {d.good} pcs
+                                      </td>
+                                      <td className="px-3 py-2 text-right tabular-nums text-rose-600">
+                                        {d.defect} pcs
+                                      </td>
+                                      <td className="px-3 py-2 text-right tabular-nums">
+                                        {d.remaining} pcs
+                                      </td>
+                                    </tr>
+                                  </tfoot>
                                 </table>
                               </div>
                             </td>
@@ -920,16 +1063,15 @@ export default function ProductionOrdersPage() {
       ))}
 
       {/* Add Production Order Modal */}
-      {showAdd && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/55 backdrop-blur-[1px]">
-          <Card className="w-full max-w-3xl max-h-[90vh] overflow-y-auto">
-            <CardHeader className="flex flex-row items-center justify-between">
-              <CardTitle className="text-base">Add Production Order</CardTitle>
+      <MotionModal open={showAdd} onClose={() => setShowAdd(false)} maxWidthClass="max-w-3xl">
+        <div className="max-h-[90vh] overflow-y-auto p-6 space-y-4">
+            <div className="flex flex-row items-center justify-between border-b border-border pb-3">
+              <h3 className="text-base font-heading font-semibold">Add Production Order</h3>
               <Button size="sm" variant="ghost" onClick={() => setShowAdd(false)}>
                 Tutup
               </Button>
-            </CardHeader>
-            <CardContent>
+            </div>
+            <div>
               <form onSubmit={requestCreatePo} className="space-y-3 text-sm">
                 <div className="grid grid-cols-2 gap-2">
                   <div>
@@ -991,7 +1133,7 @@ export default function ProductionOrdersPage() {
                             {
                               fabric_key: last?.fabric_key ?? "",
                               fabric_id: last?.fabric_id ?? "",
-                              estimated_fabric_qty: "1",
+                              estimated_fabric_qty: "",
                               variant_id: "",
                             },
                           ],
@@ -1111,7 +1253,7 @@ export default function ProductionOrdersPage() {
                             } else {
                               setForm({
                                 ...form,
-                                items: [{ fabric_key: "", fabric_id: "", estimated_fabric_qty: "1", variant_id: "" }],
+                                items: [{ fabric_key: "", fabric_id: "", estimated_fabric_qty: "", variant_id: "" }],
                               });
                             }
                           }}
@@ -1142,9 +1284,14 @@ export default function ProductionOrdersPage() {
                         <span>
                           {s.name} ({s.color})
                         </span>
-                        <span className={s.insufficient ? "font-bold text-rose-600" : "font-semibold text-emerald-700"}>
-                          Kebutuhan: {s.needed} roll · Tersedia: {s.available} roll
-                          {s.insufficient ? " — Stok Inventory Fabric tidak mencukupi!" : " ✓"}
+                        <span
+                          className={
+                            s.insufficient
+                              ? "font-bold text-rose-600 dark:text-rose-400"
+                              : "font-bold text-foreground"
+                          }
+                        >
+                          {s.needed}/{s.available}
                         </span>
                       </div>
                     ))}
@@ -1166,17 +1313,19 @@ export default function ProductionOrdersPage() {
                   </Button>
                 </div>
               </form>
-            </CardContent>
-          </Card>
+            </div>
         </div>
-      )}
+      </MotionModal>
 
       {/* Modal Tarif Potong & Jahit per Produk */}
-      {showTariffModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-[1px]">
+      <MotionModal
+        open={showTariffModal}
+        onClose={() => setShowTariffModal(false)}
+        maxWidthClass="max-w-2xl"
+      >
           <form
             onSubmit={requestSaveTariffs}
-            className="w-full max-w-2xl rounded-2xl bg-card border border-border p-5 space-y-4 shadow-xl max-h-[85vh] flex flex-col"
+            className="w-full p-5 space-y-4 max-h-[85vh] flex flex-col"
           >
             <div className="flex items-center justify-between">
               <div>
@@ -1265,24 +1414,27 @@ export default function ProductionOrdersPage() {
               </Button>
             </div>
           </form>
-        </div>
-      )}
+      </MotionModal>
 
       {/* SKU Detail Popover for Aggregated Receiving (Spec §6.1) */}
+      <MotionModal
+        open={Boolean(skuDetailPo)}
+        onClose={() => setSkuDetailPo(null)}
+        maxWidthClass="max-w-2xl"
+      >
       {skuDetailPo && (() => {
         const pd = getPoDenominators(skuDetailPo);
         return (
-          <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/55 backdrop-blur-[1px]">
-            <Card className="w-full max-w-2xl">
-              <CardHeader className="flex flex-row items-center justify-between">
-                <CardTitle className="text-base">
-                  Detail Penerimaan per SKU — {skuDetailPo.po_number} ({pd.receivedTotal}/{pd.denom} pcs · {pd.pct}%)
-                </CardTitle>
-                <Button size="sm" variant="ghost" onClick={() => setSkuDetailPo(null)}>
-                  Tutup
-                </Button>
-              </CardHeader>
-              <CardContent className="p-0 overflow-x-auto">
+          <div className="w-full max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="flex flex-row items-center justify-between px-5 py-4 border-b border-border">
+              <h3 className="text-base font-heading font-semibold">
+                Detail Penerimaan per SKU — {skuDetailPo.po_number} ({pd.receivedTotal}/{pd.denom} pcs · {pd.pct}%)
+              </h3>
+              <Button size="sm" variant="ghost" onClick={() => setSkuDetailPo(null)}>
+                Tutup
+              </Button>
+            </div>
+            <div className="overflow-auto">
                 <table className="w-full text-xs">
                   <thead className="bg-muted/50 border-b border-border whitespace-nowrap">
                     <tr>
@@ -1330,12 +1482,23 @@ export default function ProductionOrdersPage() {
                       );
                     })}
                   </tbody>
+                  <tfoot className="bg-muted/40 border-t border-border font-bold whitespace-nowrap">
+                    <tr>
+                      <td className="px-4 py-2">TOTAL ({skuDetailPo.production_order_items.length} SKU)</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{pd.denom}</td>
+                      <td className="px-3 py-2 text-right text-emerald-600 tabular-nums">{pd.good}</td>
+                      <td className="px-3 py-2 text-right text-rose-600 tabular-nums">{pd.defect}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{pd.receivedTotal}</td>
+                      <td className="px-3 py-2 text-right text-amber-600 tabular-nums">{pd.remaining}</td>
+                      <td className="px-4 py-2 tabular-nums">{pd.pct}%</td>
+                    </tr>
+                  </tfoot>
                 </table>
-              </CardContent>
-            </Card>
+            </div>
           </div>
         );
       })()}
+      </MotionModal>
 
       {/* Unified PO Workflow Drawer/Modal */}
       {activePo && (

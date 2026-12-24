@@ -1,24 +1,29 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowRight,
   CheckCircle2,
-  ClipboardCheck,
   FileText,
   Lock,
   PackageCheck,
+  Plus,
   Scissors,
   Shirt,
+  Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmActionDialog, DateInputDDMMYY } from "@/components/kit/confirm-dialog";
+import { MotionModal } from "@/components/motion/MotionPrimitives";
 import {
   SuratJalanPreviewModal,
   type SuratJalanDoc,
 } from "@/components/production/SuratJalanPreviewModal";
 import { formatDate, formatDateTime } from "@/lib/core/format";
+import { computePoMetricsFromChildren } from "@/lib/production/sync";
 
 export interface PoItem {
   id: string;
@@ -126,36 +131,12 @@ interface DispatchRow {
   delivery_orders?: { id: string; sj_number: string; status: string } | null;
 }
 
-interface FabricVerificationEntry {
-  fabric_id: string;
-  fabric_name?: string;
-  color?: string;
-  unit?: string;
-  sent_qty: number;
-  used_qty: number;
-  damaged_qty: number;
-  missing_qty: number;
-  leftover_qty: number;
-}
-
 interface CutVerificationRow {
   id: string;
   fabric_sent_qty: number;
   cut_pcs_qty: number;
-  fabric_used_qty: number;
-  damaged_fabric_qty: number;
-  missing_fabric_qty: number;
-  leftover_fabric_qty: number;
   discrepancy_reason: string | null;
-  discrepancy_confirmed: boolean;
   is_finalized: boolean;
-  sku_breakdown?:
-    | Array<{ production_order_item_id: string; cut_completed_qty: number }>
-    | {
-        skus?: Array<{ production_order_item_id: string; cut_completed_qty: number }>;
-        fabrics?: FabricVerificationEntry[];
-      }
-    | null;
   verified_at: string;
   verifier?: { full_name: string } | null;
 }
@@ -166,13 +147,12 @@ interface ReceivingRow {
   receiving_date: string;
   pic_receiver: string | null;
   inspection_notes: string | null;
-  production_receiving_items?: Array<{
-    id: string;
-    production_order_item_id: string;
-    good_qty: number;
-    defect_qty: number;
-    shortage_qty: number;
-  }>;
+}
+
+interface VendorDraftBlock {
+  key: string;
+  vendor_id: string;
+  qtyByItem: Record<string, string>;
 }
 
 interface Props {
@@ -188,8 +168,33 @@ type ConfirmRequest =
   | { kind: "cut_sj" }
   | { kind: "verify_dispatch"; dispatchId: string; dispatchNo: string }
   | { kind: "save_cutting"; finalize: boolean }
-  | { kind: "cmt_sj" }
-  | { kind: "sewing_progress" };
+  | { kind: "save_allocations"; issueSj: boolean };
+
+function buildInitialVendorDrafts(
+  items: PoItem[],
+  allocs: SewingAllocationRow[]
+): VendorDraftBlock[] {
+  if (allocs.length === 0) {
+    return [
+      {
+        key: "vd-init-0",
+        vendor_id: "",
+        qtyByItem: Object.fromEntries(items.map((it) => [it.id, ""])),
+      },
+    ];
+  }
+  const byVendor = new Map<string, Record<string, string>>();
+  for (const a of allocs) {
+    const map = byVendor.get(a.vendor_id) ?? Object.fromEntries(items.map((it) => [it.id, ""]));
+    map[a.production_order_item_id] = a.allocated_qty > 0 ? String(a.allocated_qty) : "";
+    byVendor.set(a.vendor_id, map);
+  }
+  return Array.from(byVendor.entries()).map(([vendor_id, qtyByItem], idx) => ({
+    key: `vd-${vendor_id}-${idx}`,
+    vendor_id,
+    qtyByItem,
+  }));
+}
 
 export function ProductionOrderWorkflowModal({
   order,
@@ -213,60 +218,55 @@ export function ProductionOrderWorkflowModal({
   const [busy, setBusy] = useState(false);
 
   const [showCutSjPanel, setShowCutSjPanel] = useState(false);
-  const [showCmtSjPanel, setShowCmtSjPanel] = useState(false);
   const [confirmReq, setConfirmReq] = useState<ConfirmRequest | null>(null);
+  const [allocInitialized, setAllocInitialized] = useState(false);
+  const [allocDispatchDate, setAllocDispatchDate] = useState(new Date().toISOString().slice(0, 10));
+  const [allocNotes, setAllocNotes] = useState("");
 
-  const cutterVendors = vendors.filter((v) => v.vendor_category === "cutter");
-  const cmtVendors = vendors.filter((v) => (v.vendor_category ?? "production") === "production");
+  const cutterVendors = useMemo(() => {
+    const cutters = vendors.filter((v) => v.vendor_category === "cutter");
+    return cutters.length > 0 ? cutters : vendors;
+  }, [vendors]);
 
-  // Cutting Surat Jalan / dispatch form
-  const [cutDispForm, setCutDispForm] = useState({
-    cutter_vendor_id: order.cutter_vendor_id ?? cutterVendors[0]?.id ?? vendors[0]?.id ?? "",
-    fabric_id: order.fabric_id,
-    qty_sent: String(order.estimated_fabric_qty || 0),
-    dispatch_date: new Date().toISOString().slice(0, 10),
-    driver_name: "",
-    vehicle_no: "",
-    notes: "",
-  });
+  // All non-fabric vendors can be chosen for sewing (prioritize 'production' category at top)
+  const sewingVendors = useMemo(() => {
+    const sorted = [...vendors].filter((v) => v.vendor_category !== "fabric");
+    sorted.sort((a, b) => {
+      const pa = (a.vendor_category ?? "production") === "production" ? 0 : 1;
+      const pb = (b.vendor_category ?? "production") === "production" ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return a.name.localeCompare(b.name);
+    });
+    return sorted.length > 0 ? sorted : vendors;
+  }, [vendors]);
 
-  // Per-fabric verification inputs
+  const items = order.production_order_items ?? [];
+
+  // Derive authoritative live metrics straight from SKUs & sewing allocations
+  const metrics = useMemo(
+    () => computePoMetricsFromChildren(items, sewingAllocations, order),
+    [items, sewingAllocations, order]
+  );
+
+  // Build unique fabrics attached to this PO (from items first, then header fallback)
   const poFabrics = useMemo(() => {
     const map = new Map<
       string,
       { fabric_id: string; fabric_name: string; color: string; unit: string; sent_qty: number }
     >();
-
-    // From dispatches (verified or dispatched)
-    for (const d of dispatches.filter((x) => (x.stage ?? "CUTTING") === "CUTTING" && x.fabric_id)) {
-      const fid = String(d.fabric_id);
+    for (const it of items) {
+      const fid = it.fabric_id || order.fabric_id;
+      if (!fid) continue;
       const ref = fabrics.find((f) => f.id === fid);
       const prev = map.get(fid);
       map.set(fid, {
         fabric_id: fid,
-        fabric_name: d.fabric_items?.name ?? ref?.name ?? order.fabric_items?.name ?? "Kain",
-        color: d.fabric_items?.color ?? ref?.color ?? order.fabric_items?.color ?? "-",
-        unit: d.fabric_items?.unit ?? d.unit ?? ref?.unit ?? "roll",
-        sent_qty: (prev?.sent_qty ?? 0) + Number(d.qty_sent || 0),
+        fabric_name: it.fabric_items?.name ?? ref?.name ?? order.fabric_items?.name ?? "Kain",
+        color: it.fabric_items?.color ?? ref?.color ?? order.fabric_items?.color ?? "-",
+        unit: it.fabric_items?.unit ?? ref?.unit ?? order.fabric_items?.unit ?? "roll",
+        sent_qty: (prev?.sent_qty ?? 0) + Number(it.estimated_fabric_qty ?? 0),
       });
     }
-
-    // From PO items with fabric_id
-    for (const it of order.production_order_items ?? []) {
-      const fid = it.fabric_id || order.fabric_id;
-      if (!fid) continue;
-      if (!map.has(fid)) {
-        const ref = fabrics.find((f) => f.id === fid);
-        map.set(fid, {
-          fabric_id: fid,
-          fabric_name: ref?.name ?? order.fabric_items?.name ?? "Kain",
-          color: ref?.color ?? order.fabric_items?.color ?? "-",
-          unit: ref?.unit ?? order.fabric_items?.unit ?? "roll",
-          sent_qty: Number(it.estimated_fabric_qty || order.cutting_sent_fabric_qty || order.estimated_fabric_qty || 0),
-        });
-      }
-    }
-
     if (map.size === 0 && order.fabric_id) {
       const ref = fabrics.find((f) => f.id === order.fabric_id);
       map.set(order.fabric_id, {
@@ -274,63 +274,58 @@ export function ProductionOrderWorkflowModal({
         fabric_name: order.fabric_items?.name ?? ref?.name ?? "Kain",
         color: order.fabric_items?.color ?? ref?.color ?? "-",
         unit: order.fabric_items?.unit ?? ref?.unit ?? "roll",
-        sent_qty: Number(order.cutting_sent_fabric_qty || order.dispatched_fabric_qty || order.estimated_fabric_qty || 0),
+        sent_qty: metrics.rollTotal,
       });
     }
-
     return Array.from(map.values());
-  }, [dispatches, fabrics, order]);
+  }, [items, fabrics, order, metrics.rollTotal]);
 
-  const [fabricVerifyDraft, setFabricVerifyDraft] = useState<
-    Record<string, { sent_qty: string; used_qty: string; damaged_qty: string; missing_qty: string; leftover_qty: string }>
-  >({});
-
-  useEffect(() => {
-    setFabricVerifyDraft((prev) => {
-      const next: typeof prev = { ...prev };
-      for (const f of poFabrics) {
-        if (!next[f.fabric_id]) {
-          next[f.fabric_id] = {
-            sent_qty: String(f.sent_qty),
-            used_qty: String(f.sent_qty),
-            damaged_qty: "0",
-            missing_qty: "0",
-            leftover_qty: "0",
-          };
-        }
-      }
-      return next;
-    });
+  const fabricLabel = useMemo(() => {
+    if (poFabrics.length === 0) return "-";
+    if (poFabrics.length === 1) return `${poFabrics[0].fabric_name} (${poFabrics[0].color})`;
+    const first = poFabrics[0];
+    return `${first.fabric_name} · ${poFabrics.map((f) => f.color).join(", ")}`;
   }, [poFabrics]);
 
-  // Cutting SKU verification
-  const [cutResult, setCutResult] = useState({
-    discrepancy_reason: "",
-    discrepancy_confirmed: false,
-    notes: "",
-    skuCutQty: Object.fromEntries(
-      order.production_order_items.map((it) => [it.id, String(it.cut_completed_qty ?? 0)])
-    ) as Record<string, string>,
-  });
-
-  // CMT Surat Jalan / dispatch form
-  const [cmtForm, setCmtForm] = useState({
-    vendor_id: order.vendor_id || cmtVendors[0]?.id || vendors[0]?.id || "",
+  // Cutting Surat Jalan form
+  const [cutDispForm, setCutDispForm] = useState({
+    cutter_vendor_id: order.cutter_vendor_id ?? cutterVendors[0]?.id ?? "",
+    fabric_id: order.fabric_id,
+    qty_sent: metrics.rollTotal > 0 ? String(metrics.rollTotal) : "",
     dispatch_date: new Date().toISOString().slice(0, 10),
     driver_name: "",
     vehicle_no: "",
     notes: "",
-    skuSendQty: Object.fromEntries(
-      order.production_order_items.map((it) => {
-        const avail = Math.max(0, Number(it.cut_completed_qty ?? 0) - Number(it.cmt_dispatched_qty ?? 0));
-        return [it.id, String(avail)];
-      })
+  });
+
+  // Cutting SKU verification form (starts blank if 0, prefilled if already cut)
+  const [cutResult, setCutResult] = useState({
+    discrepancy_reason: "",
+    discrepancy_confirmed: false,
+    skuCutQty: Object.fromEntries(
+      items.map((it) => [
+        it.id,
+        it.cut_completed_qty && Number(it.cut_completed_qty) > 0 ? String(it.cut_completed_qty) : "",
+      ])
     ) as Record<string, string>,
   });
 
-  const [sewingAddQty, setSewingAddQty] = useState("");
+  // Free Multi-Vendor Sewing Allocation draft blocks
+  const [vendorDrafts, setVendorDrafts] = useState<VendorDraftBlock[]>(() =>
+    buildInitialVendorDrafts(items, order.sewing_allocations ?? [])
+  );
+  const vendorSelectRefs = useRef<Array<HTMLSelectElement | null>>([]);
+  const pendingVendorFocusIdx = useRef<number | null>(null);
 
-  async function loadStages() {
+  useEffect(() => {
+    if (pendingVendorFocusIdx.current !== null) {
+      const target = vendorSelectRefs.current[pendingVendorFocusIdx.current];
+      pendingVendorFocusIdx.current = null;
+      if (target) target.focus();
+    }
+  }, [vendorDrafts.length]);
+
+  async function loadStages(syncDrafts = false) {
     const res = await fetch(`/api/production/stages?production_order_id=${order.id}`);
     const json = await res.json();
     if (res.ok) {
@@ -338,18 +333,118 @@ export function ProductionOrderWorkflowModal({
       setCutVerifs(json.cuttingVerifications ?? []);
       setDeliveryOrders(json.deliveryOrders ?? []);
       setReceivings(json.receivings ?? []);
-      if (Array.isArray(json.sewingAllocations)) {
-        setSewingAllocations(json.sewingAllocations);
+      const freshAllocs: SewingAllocationRow[] = Array.isArray(json.sewingAllocations)
+        ? json.sewingAllocations
+        : [];
+      setSewingAllocations(freshAllocs);
+      if (syncDrafts || !allocInitialized) {
+        setVendorDrafts(buildInitialVendorDrafts(items, freshAllocs));
+        setAllocInitialized(true);
       }
     }
   }
 
   useEffect(() => {
-    loadStages();
+    loadStages(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order.id]);
 
-  // Determine stage lock / green states
+  // Received floor per (itemId::vendorId) so users can never shrink/delete already-received qty
+  const receivedFloorMap = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const a of sewingAllocations) {
+      const rcv =
+        Number(a.good_received_qty ?? 0) +
+        Number(a.defect_qty ?? 0) +
+        Number(a.shortage_qty ?? 0);
+      m.set(`${a.production_order_item_id}::${a.vendor_id}`, rcv);
+    }
+    return m;
+  }, [sewingAllocations]);
+
+  const receivedTotalByVendor = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const a of sewingAllocations) {
+      const rcv =
+        Number(a.good_received_qty ?? 0) +
+        Number(a.defect_qty ?? 0) +
+        Number(a.shortage_qty ?? 0);
+      m.set(a.vendor_id, (m.get(a.vendor_id) ?? 0) + rcv);
+    }
+    return m;
+  }, [sewingAllocations]);
+
+  // Duplicate vendor selection detection
+  const vendorCountInDraft = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const d of vendorDrafts) {
+      if (!d.vendor_id) continue;
+      m.set(d.vendor_id, (m.get(d.vendor_id) ?? 0) + 1);
+    }
+    return m;
+  }, [vendorDrafts]);
+
+  const hasDuplicateVendors = Array.from(vendorCountInDraft.values()).some((c) => c > 1);
+
+  // Live allocation rollup per SKU across ALL vendor draft cards
+  const allocSummaryByItem = useMemo(() => {
+    const map: Record<
+      string,
+      { cutQty: number; allocatedDraft: number; remaining: number; isOver: boolean; belowReceived: boolean; minFloor: number }
+    > = {};
+    for (const it of items) {
+      const cutQty = Number(it.cut_completed_qty ?? 0);
+      let allocatedDraft = 0;
+      let belowReceived = false;
+      let minFloor = 0;
+      for (const a of sewingAllocations) {
+        if (a.production_order_item_id === it.id) {
+          minFloor +=
+            Number(a.good_received_qty ?? 0) +
+            Number(a.defect_qty ?? 0) +
+            Number(a.shortage_qty ?? 0);
+        }
+      }
+      for (const vd of vendorDrafts) {
+        if (!vd.vendor_id) continue;
+        const q = Math.max(0, Number(vd.qtyByItem[it.id] || 0));
+        allocatedDraft += q;
+        const floor = receivedFloorMap.get(`${it.id}::${vd.vendor_id}`) ?? 0;
+        if (q < floor) belowReceived = true;
+      }
+      // Also check if a previously received vendor was removed entirely
+      for (const a of sewingAllocations) {
+        if (a.production_order_item_id !== it.id) continue;
+        const rcv =
+          Number(a.good_received_qty ?? 0) +
+          Number(a.defect_qty ?? 0) +
+          Number(a.shortage_qty ?? 0);
+        if (rcv > 0 && !vendorDrafts.some((vd) => vd.vendor_id === a.vendor_id)) {
+          belowReceived = true;
+        }
+      }
+      const remaining = cutQty - allocatedDraft;
+      map[it.id] = {
+        cutQty,
+        allocatedDraft,
+        remaining,
+        isOver: remaining < 0,
+        belowReceived,
+        minFloor,
+      };
+    }
+    return map;
+  }, [items, vendorDrafts, sewingAllocations, receivedFloorMap]);
+
+  const totalDraftAllocated = Object.values(allocSummaryByItem).reduce(
+    (s, r) => s + r.allocatedDraft,
+    0
+  );
+  const totalDraftRemaining = metrics.cutTotal - totalDraftAllocated;
+  const hasAnyOverAlloc = Object.values(allocSummaryByItem).some((r) => r.isOver);
+  const hasAnyBelowReceived = Object.values(allocSummaryByItem).some((r) => r.belowReceived);
+
+  // Stage completion states (derived strictly from actual child data!)
   const isCuttingLocked =
     cutVerifs.some((v) => v.is_finalized) ||
     [
@@ -362,67 +457,18 @@ export function ProductionOrderWorkflowModal({
       "RECEIVED_BY_WAREHOUSE",
     ].includes(order.status);
 
-  const isSewingLocked =
-    ["COMPLETED", "PARTIALLY_RECEIVED", "RECEIVED_BY_WAREHOUSE"].includes(order.status) ||
-    (Number(order.completed_sewing_qty || 0) > 0 &&
-      Number(order.in_production_qty || 0) === 0 &&
-      Number(order.completed_sewing_qty || 0) >=
-        Math.max(Number(order.cut_completed_qty || 0), Number(order.target_qty || 0)));
+  const isSewingFullyComplete =
+    metrics.cutTotal > 0 &&
+    metrics.unallocatedTotal === 0 &&
+    metrics.remaining === 0 &&
+    metrics.allAllocDone;
 
-  const effectiveTotalPcs = Math.max(
-    Number(order.cut_completed_qty ?? 0),
-    Number(order.cmt_dispatched_qty ?? 0),
-    Number(order.target_qty ?? 0)
-  );
-  const totalReceivedAccounted =
-    Number(order.good_received_qty || 0) +
-    Number(order.defect_qty ?? 0) +
-    Number(order.shortage_qty ?? 0);
-  const pendingWhTotal = Math.max(0, effectiveTotalPcs - totalReceivedAccounted);
   const isReceivingComplete =
-    effectiveTotalPcs > 0 && pendingWhTotal <= 0 && totalReceivedAccounted > 0;
+    metrics.denom > 0 && metrics.remaining === 0 && metrics.receivedTotal > 0;
 
   const allSjVerified =
     deliveryOrders.length > 0 &&
     deliveryOrders.every((d) => (d.verification_status ?? "PENDING_VERIFICATION") === "VERIFIED");
-
-  const finalizedCuttingRecord = useMemo(
-    () => cutVerifs.find((v) => v.is_finalized) ?? cutVerifs[0] ?? null,
-    [cutVerifs]
-  );
-
-  const finalizedFabricSummary = useMemo<FabricVerificationEntry[]>(() => {
-    const raw = finalizedCuttingRecord?.sku_breakdown;
-    if (raw && !Array.isArray(raw) && Array.isArray(raw.fabrics) && raw.fabrics.length > 0) {
-      return raw.fabrics;
-    }
-    if (finalizedCuttingRecord) {
-      return [
-        {
-          fabric_id: order.fabric_id,
-          fabric_name: order.fabric_items?.name ?? "Kain Utama",
-          color: order.fabric_items?.color ?? "-",
-          unit: order.fabric_items?.unit ?? "roll",
-          sent_qty: Number(finalizedCuttingRecord.fabric_sent_qty ?? 0),
-          used_qty: Number(finalizedCuttingRecord.fabric_used_qty ?? 0),
-          damaged_qty: Number(finalizedCuttingRecord.damaged_fabric_qty ?? 0),
-          missing_qty: Number(finalizedCuttingRecord.missing_fabric_qty ?? 0),
-          leftover_qty: Number(finalizedCuttingRecord.leftover_fabric_qty ?? 0),
-        },
-      ];
-    }
-    return poFabrics.map((f) => ({
-      fabric_id: f.fabric_id,
-      fabric_name: f.fabric_name,
-      color: f.color,
-      unit: f.unit,
-      sent_qty: f.sent_qty,
-      used_qty: f.sent_qty,
-      damaged_qty: Number(order.cutting_damaged_fabric_qty ?? 0),
-      missing_qty: Number(order.cutting_missing_fabric_qty ?? 0),
-      leftover_qty: Number(order.cutting_leftover_fabric_qty ?? 0),
-    }));
-  }, [finalizedCuttingRecord, order, poFabrics]);
 
   const cuttingSjs = useMemo(
     () => deliveryOrders.filter((d) => d.stage === "CUTTING" || d.sj_type === "FABRIC_TO_CUTTER"),
@@ -432,6 +478,61 @@ export function ProductionOrderWorkflowModal({
     () => deliveryOrders.filter((d) => d.stage === "CMT" || d.sj_type === "CUT_GOODS_TO_CMT"),
     [deliveryOrders]
   );
+
+  const uniqueSewingVendorNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const al of sewingAllocations) {
+      const n = al.production_vendors?.name ?? al.vendor_name;
+      if (n) names.add(n);
+    }
+    return Array.from(names);
+  }, [sewingAllocations]);
+
+  function handleFillRemainingForVendor(blockKey: string) {
+    setVendorDrafts((prev) => {
+      return prev.map((blk) => {
+        if (blk.key !== blockKey) return blk;
+        const nextQtyByItem: Record<string, string> = { ...blk.qtyByItem };
+        for (const it of items) {
+          const cutQty = Number(it.cut_completed_qty ?? 0);
+          const otherAllocated = prev.reduce((sum, other) => {
+            if (other.key === blockKey || !other.vendor_id) return sum;
+            return sum + Math.max(0, Number(other.qtyByItem[it.id] || 0));
+          }, 0);
+          const fillQty = Math.max(0, cutQty - otherAllocated);
+          nextQtyByItem[it.id] = fillQty > 0 ? String(fillQty) : "";
+        }
+        return { ...blk, qtyByItem: nextQtyByItem };
+      });
+    });
+  }
+
+  function handleAddVendorBlock() {
+    pendingVendorFocusIdx.current = vendorDrafts.length;
+    setVendorDrafts((prev) => [
+      ...prev,
+      {
+        key: `vd-${Date.now()}-${prev.length}`,
+        vendor_id: "",
+        qtyByItem: Object.fromEntries(items.map((it) => [it.id, ""])),
+      },
+    ]);
+  }
+
+  function handleRemoveVendorBlock(blockKey: string) {
+    setVendorDrafts((prev) => {
+      if (prev.length <= 1) {
+        return [
+          {
+            key: `vd-empty-${Date.now()}`,
+            vendor_id: "",
+            qtyByItem: Object.fromEntries(items.map((it) => [it.id, ""])),
+          },
+        ];
+      }
+      return prev.filter((b) => b.key !== blockKey);
+    });
+  }
 
   async function executeConfirmedAction() {
     if (!confirmReq) return;
@@ -491,26 +592,28 @@ export function ProductionOrderWorkflowModal({
     }
 
     if (req.kind === "save_cutting") {
-      const fabric_results: FabricVerificationEntry[] = poFabrics.map((f) => {
-        const d = fabricVerifyDraft[f.fabric_id] ?? {
-          sent_qty: String(f.sent_qty),
-          used_qty: String(f.sent_qty),
-          damaged_qty: "0",
-          missing_qty: "0",
-          leftover_qty: "0",
-        };
-        return {
-          fabric_id: f.fabric_id,
-          fabric_name: f.fabric_name,
-          color: f.color,
-          unit: f.unit,
-          sent_qty: Number(d.sent_qty || 0),
-          used_qty: Number(d.used_qty || 0),
-          damaged_qty: Number(d.damaged_qty || 0),
-          missing_qty: Number(d.missing_qty || 0),
-          leftover_qty: Number(d.leftover_qty || 0),
-        };
-      });
+      const skuResults = items.map((it) => ({
+        production_order_item_id: it.id,
+        cut_completed_qty: Math.max(0, Number(cutResult.skuCutQty[it.id] || 0)),
+      }));
+      const totalCutInput = skuResults.reduce((s, r) => s + r.cut_completed_qty, 0);
+      if (req.finalize && totalCutInput <= 0) {
+        setBusy(false);
+        setError("Isi minimal 1 hasil cutting aktual (> 0 pcs) sebelum menyelesaikan pemotongan.");
+        return;
+      }
+
+      const fabric_results = poFabrics.map((f) => ({
+        fabric_id: f.fabric_id,
+        fabric_name: f.fabric_name,
+        color: f.color,
+        unit: f.unit,
+        sent_qty: Number(f.sent_qty || 0),
+        used_qty: Number(f.sent_qty || 0),
+        damaged_qty: 0,
+        missing_qty: 0,
+        leftover_qty: 0,
+      }));
 
       const res = await fetch("/api/production/stages", {
         method: "POST",
@@ -520,18 +623,14 @@ export function ProductionOrderWorkflowModal({
           production_order_id: order.id,
           fabric_sent_qty: fabric_results.reduce((s, r) => s + r.sent_qty, 0),
           fabric_used_qty: fabric_results.reduce((s, r) => s + r.used_qty, 0),
-          damaged_fabric_qty: fabric_results.reduce((s, r) => s + r.damaged_qty, 0),
-          missing_fabric_qty: fabric_results.reduce((s, r) => s + r.missing_qty, 0),
-          leftover_fabric_qty: fabric_results.reduce((s, r) => s + r.leftover_qty, 0),
+          damaged_fabric_qty: 0,
+          missing_fabric_qty: 0,
+          leftover_fabric_qty: 0,
           fabric_results,
           discrepancy_reason: cutResult.discrepancy_reason || null,
-          discrepancy_confirmed: cutResult.discrepancy_confirmed,
+          discrepancy_confirmed: true,
           is_finalized: req.finalize,
-          notes: cutResult.notes || null,
-          sku_results: order.production_order_items.map((it) => ({
-            production_order_item_id: it.id,
-            cut_completed_qty: Number(cutResult.skuCutQty[it.id] || 0),
-          })),
+          sku_results: skuResults,
         }),
       });
       const json = await res.json();
@@ -542,156 +641,108 @@ export function ProductionOrderWorkflowModal({
       }
       setMsg(
         req.finalize
-          ? "Pemotongan selesai & terkunci. Hasil potong siap dikirim ke Vendor CMT."
-          : "Verifikasi pemotongan parsial berhasil disimpan."
+          ? `Pemotongan selesai (${totalCutInput} pcs) & terkunci. Lanjut ke tab 2. Penjahitan & Vendor untuk membagi vendor jahit.`
+          : `Hasil potong sementara (${totalCutInput} pcs) berhasil disimpan.`
       );
       await Promise.all([loadStages(), onRefresh()]);
       return;
     }
 
-    if (req.kind === "cmt_sj") {
-      const items = order.production_order_items
-        .map((it) => ({
-          production_order_item_id: it.id,
-          pcs_qty: Number(cmtForm.skuSendQty[it.id] || 0),
-        }))
-        .filter((x) => x.pcs_qty > 0);
-
-      if (items.length === 0) {
-        setBusy(false);
-        setError("Minimal 1 SKU harus memiliki kuantitas kirim > 0.");
-        return;
+    if (req.kind === "save_allocations") {
+      const payloadAllocs: Array<{
+        production_order_item_id: string;
+        vendor_id: string;
+        allocated_qty: number;
+      }> = [];
+      for (const vd of vendorDrafts) {
+        if (!vd.vendor_id) continue;
+        for (const it of items) {
+          const q = Math.max(0, Number(vd.qtyByItem[it.id] || 0));
+          if (q > 0) {
+            payloadAllocs.push({
+              production_order_item_id: it.id,
+              vendor_id: vd.vendor_id,
+              allocated_qty: q,
+            });
+          }
+        }
       }
 
       const res = await fetch("/api/production/stages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "cmt_dispatch",
+          action: "save_sewing_allocations",
           production_order_id: order.id,
-          vendor_id: cmtForm.vendor_id,
-          dispatch_date: cmtForm.dispatch_date,
-          driver_name: cmtForm.driver_name || null,
-          vehicle_no: cmtForm.vehicle_no || null,
-          notes: cmtForm.notes || null,
-          idempotency_key: `cmt-dsp-${order.id}-${Date.now()}`,
-          items,
+          issue_surat_jalan: req.issueSj,
+          dispatch_date: allocDispatchDate,
+          notes: allocNotes || null,
+          allocations: payloadAllocs,
         }),
       });
       const json = await res.json();
       setBusy(false);
       if (!res.ok) {
-        setError(json.error ?? "Gagal menerbitkan Surat Jalan CMT");
+        setError(json.error ?? "Gagal menyimpan alokasi vendor penjahitan");
         return;
       }
-      setMsg(`Surat Jalan CMT ${json.suratJalan?.sj_number ?? ""} berhasil dibuat.`);
-      setShowCmtSjPanel(false);
-      await Promise.all([loadStages(), onRefresh()]);
-      return;
-    }
-
-    if (req.kind === "sewing_progress") {
-      const qty = Number(sewingAddQty);
-      if (!Number.isFinite(qty) || qty <= 0) {
-        setBusy(false);
-        setError("Masukkan jumlah selesai jahit (> 0 pcs).");
-        return;
-      }
-      const res = await fetch("/api/production/orders", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: order.id,
-          action: "update_sewing_progress",
-          quantity: qty,
-        }),
-      });
-      const json = await res.json();
-      setBusy(false);
-      if (!res.ok) {
-        setError(json.error ?? "Gagal mencatat hasil jahit");
-        return;
-      }
-      setSewingAddQty("");
-      setMsg(`Hasil jahit +${qty} pcs berhasil diverifikasi.`);
-      await Promise.all([loadStages(), onRefresh()]);
+      const sjs: Array<{ sj_number: string }> = json.createdSuratJalans ?? [];
+      setMsg(
+        `Alokasi vendor berhasil disimpan (${json.metrics?.allocatedTotal ?? totalDraftAllocated}/${metrics.cutTotal} pcs)${
+          sjs.length > 0 ? ` · Surat Jalan: ${sjs.map((s) => s.sj_number).join(", ")}` : ""
+        }. Otomatis tersedia di Warehouse > Stock In.`
+      );
+      await Promise.all([loadStages(true), onRefresh()]);
     }
   }
-
-  useEffect(() => {
-    setCmtForm((prev) => ({
-      ...prev,
-      skuSendQty: Object.fromEntries(
-        order.production_order_items.map((it) => {
-          const avail = Math.max(0, Number(it.cut_completed_qty ?? 0) - Number(it.cmt_dispatched_qty ?? 0));
-          return [it.id, String(avail)];
-        })
-      ),
-    }));
-  }, [order.production_order_items]);
-
-  const cutAvailableTotal = Math.max(
-    0,
-    Number(order.cut_completed_qty ?? 0) - Number(order.cmt_dispatched_qty ?? 0)
-  );
-
-  const uniqueSewingVendorNames = useMemo(() => {
-    const names = new Set<string>();
-    for (const al of sewingAllocations) {
-      const n = al.production_vendors?.name ?? al.vendor_name;
-      if (n) names.add(n);
-    }
-    if (names.size === 0 && order.production_vendors?.name) {
-      names.add(order.production_vendors.name);
-    }
-    return Array.from(names);
-  }, [sewingAllocations, order.production_vendors]);
 
   const confirmDialogMeta = useMemo(() => {
     if (!confirmReq) return { title: "", desc: "", label: "Ya, Lanjutkan" };
     if (confirmReq.kind === "cut_sj") {
       return {
         title: "Terbitkan Surat Jalan Pemotong?",
-        desc: `Buat dokumen Surat Jalan pengiriman ${cutDispForm.qty_sent} kain ke vendor pemotong?`,
+        desc: `Buat dokumen Surat Jalan pengiriman ${cutDispForm.qty_sent} roll kain ke vendor pemotong?`,
         label: "Ya, Buat Surat Jalan",
       };
     }
     if (confirmReq.kind === "verify_dispatch") {
       return {
-        title: `Verifikasi Penerimaan Pengiriman ${confirmReq.dispatchNo}?`,
+        title: `Verifikasi Penerimaan ${confirmReq.dispatchNo}?`,
         desc: "Pengiriman dan Surat Jalan akan ditandai TERVERIFIKASI.",
         label: "Ya, Verifikasi",
       };
     }
     if (confirmReq.kind === "save_cutting") {
       return {
-        title: confirmReq.finalize ? "Selesaikan & Kunci Pemotongan?" : "Simpan Verifikasi Pemotongan?",
+        title: confirmReq.finalize ? "Selesaikan & Kunci Pemotongan?" : "Simpan Hasil Cutting?",
         desc: confirmReq.finalize
-          ? "Setelah difinalisasi, halaman Pemotongan akan dikunci (hijau) dan hanya menampilkan tabel ringkasan."
-          : "Simpan update kain (rusak/hilang/sisa) & jumlah hasil potong sementara.",
+          ? "Setelah dikunci, hasil cutting menjadi acuan pembagian bebas ke vendor penjahitan di tab berikutnya."
+          : "Simpan update hasil potong per SKU saat ini.",
         label: confirmReq.finalize ? "Ya, Selesaikan & Kunci" : "Ya, Simpan Update",
       };
     }
-    if (confirmReq.kind === "cmt_sj") {
-      return {
-        title: "Terbitkan Surat Jalan CMT?",
-        desc: "Buat Surat Jalan pengiriman hasil potong ke vendor penjahit CMT?",
-        label: "Ya, Buat Surat Jalan CMT",
-      };
-    }
     return {
-      title: "Verifikasi Barang Selesai Jahit?",
-      desc: `Tambahkan ${sewingAddQty || 0} pcs sebagai barang selesai jahit pada PO ${order.po_number}?`,
-      label: "Ya, Simpan Hasil Jahit",
+      title: confirmReq.issueSj
+        ? "Simpan Alokasi & Terbitkan Surat Jalan?"
+        : "Simpan Alokasi Vendor Penjahitan?",
+      desc: confirmReq.issueSj
+        ? `Tetapkan pembagian ${totalDraftAllocated}/${metrics.cutTotal} pcs ke vendor jahit dan terbitkan Surat Jalan untuk tambahan alokasi baru.`
+        : `Tetapkan pembagian ${totalDraftAllocated}/${metrics.cutTotal} pcs ke vendor jahit. Data langsung tersedia di Warehouse > Stock In.`,
+      label: confirmReq.issueSj ? "Ya, Simpan & Terbitkan SJ" : "Ya, Simpan Alokasi",
     };
-  }, [confirmReq, cutDispForm.qty_sent, sewingAddQty, order.po_number]);
+  }, [confirmReq, cutDispForm.qty_sent, totalDraftAllocated, metrics.cutTotal]);
 
   const tabDefs = [
     { id: "cutting" as const, label: "1. Pemotongan", icon: Scissors, done: isCuttingLocked },
-    { id: "cmt" as const, label: "2. Penjahitan / CMT", icon: Shirt, done: isSewingLocked },
+    {
+      id: "cmt" as const,
+      label: `2. Penjahitan & Vendor (${metrics.allocatedTotal}/${metrics.cutTotal})`,
+      icon: Shirt,
+      done: isSewingFullyComplete,
+    },
     {
       id: "receiving" as const,
-      label: `3. Penerimaan (${order.good_received_qty}/${order.target_qty})`,
+      label: `3. Penerimaan (${metrics.goodTotal}/${metrics.denom})`,
       icon: PackageCheck,
       done: isReceivingComplete,
     },
@@ -703,29 +754,44 @@ export function ProductionOrderWorkflowModal({
     },
   ];
 
+  const totalCutInput = items.reduce(
+    (s, it) => s + Math.max(0, Number(cutResult.skuCutQty[it.id] || 0)),
+    0
+  );
+
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-5 bg-black/55 backdrop-blur-[1px]">
-      <div className="bg-card text-foreground border border-border rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+    <MotionModal open onClose={onClose} maxWidthClass="max-w-5xl">
+      <div className="flex flex-col max-h-[92vh] overflow-hidden">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-border bg-muted/30">
-          <div>
+          <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-lg font-bold font-mono">{order.po_number}</h2>
               <Badge variant="outline">{order.status}</Badge>
-              <span className="text-xs text-muted-foreground">
-                Target: <strong>{order.target_qty} pcs</strong> · Potong:{" "}
-                <strong>{order.cut_completed_qty ?? 0}</strong> · CMT:{" "}
-                <strong>{order.cmt_dispatched_qty ?? 0}</strong> · Warehouse:{" "}
-                <strong className="text-emerald-600">
-                  {order.good_received_qty}/{order.target_qty} pcs
-                </strong>
-              </span>
+              <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+                <span>
+                  Roll: <strong className="text-foreground">{metrics.rollTotal}</strong>
+                </span>
+                <span>·</span>
+                <span>
+                  Cutting: <strong className="text-amber-600 dark:text-amber-400">{metrics.cutTotal} pcs</strong>
+                </span>
+                <span>·</span>
+                <span>
+                  Dialokasi: <strong className="text-sky-600 dark:text-sky-400">{metrics.allocatedTotal}/{metrics.cutTotal} pcs</strong>
+                </span>
+                <span>·</span>
+                <span>
+                  Warehouse: <strong className="text-emerald-600 dark:text-emerald-400">{metrics.goodTotal}/{metrics.denom} pcs</strong>
+                </span>
+              </div>
             </div>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Tgl Order: {formatDate(order.order_date)} · Vendor Cutting:{" "}
-              <strong>{order.cutter_vendor?.name ?? "-"}</strong> · Kain: {order.fabric_items?.name ?? "-"} (
-              {order.fabric_items?.color ?? ""}) · Vendor Jahit:{" "}
-              <strong>{uniqueSewingVendorNames.length > 0 ? uniqueSewingVendorNames.join(", ") : "Belum dialokasikan"}</strong>
+            <p className="text-xs text-muted-foreground">
+              Tgl: {formatDate(order.order_date)} · Kain: <strong className="text-foreground">{fabricLabel}</strong> · Pemotong:{" "}
+              <strong className="text-foreground">{order.cutter_vendor?.name ?? "-"}</strong> · Jahit:{" "}
+              <strong className="text-foreground">
+                {uniqueSewingVendorNames.length > 0 ? uniqueSewingVendorNames.join(", ") : "Belum dipilih"}
+              </strong>
             </p>
           </div>
           <Button size="sm" variant="ghost" onClick={onClose}>
@@ -733,7 +799,7 @@ export function ProductionOrderWorkflowModal({
           </Button>
         </div>
 
-        {/* Step Tabs with Green Completion State */}
+        {/* Step Tabs */}
         <div className="flex flex-wrap gap-1.5 px-5 py-2.5 border-b border-border bg-background text-xs">
           {tabDefs.map((t) => {
             const Icon = t.icon;
@@ -750,10 +816,10 @@ export function ProductionOrderWorkflowModal({
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium border transition-colors ${
                   t.done
                     ? active
-                      ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                      ? "bg-emerald-600 text-white border-emerald-600"
                       : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/50 hover:bg-emerald-500/25"
                     : active
-                    ? "bg-primary text-primary-foreground border-primary shadow-xs"
+                    ? "bg-primary text-primary-foreground border-primary"
                     : "bg-muted/50 text-muted-foreground border-transparent hover:text-foreground"
                 }`}
               >
@@ -768,12 +834,12 @@ export function ProductionOrderWorkflowModal({
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5 text-sm">
           {error && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-600">
+            <div className="p-3 rounded-xl bg-destructive/10 border border-destructive/30 text-xs text-destructive">
               {error}
             </div>
           )}
           {msg && (
-            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-700">
+            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-700 dark:text-emerald-300">
               {msg}
             </div>
           )}
@@ -781,7 +847,7 @@ export function ProductionOrderWorkflowModal({
           {/* TAB 1: PEMOTONGAN */}
           {tab === "cutting" && (
             <div className="space-y-4">
-              {/* Dedicated Surat Jalan Action Bar */}
+              {/* Surat Jalan Pemotong Bar */}
               <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-border bg-muted/20">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="font-semibold">Surat Jalan Pemotong:</span>
@@ -795,7 +861,7 @@ export function ProductionOrderWorkflowModal({
                         onClick={() => setPreviewSj(sj)}
                         className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border font-mono text-[11px] transition-colors ${
                           sj.verification_status === "VERIFIED"
-                            ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-700"
+                            ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
                             : "bg-background border-border hover:bg-muted"
                         }`}
                       >
@@ -813,12 +879,11 @@ export function ProductionOrderWorkflowModal({
                     onClick={() => setShowCutSjPanel((v) => !v)}
                   >
                     <FileText className="h-3.5 w-3.5 mr-1.5" />
-                    {showCutSjPanel ? "Tutup Form Surat Jalan" : "Surat Jalan Pemotong"}
+                    {showCutSjPanel ? "Tutup Form SJ" : "Surat Jalan Pemotong"}
                   </Button>
                 )}
               </div>
 
-              {/* Dedicated Collapsible Surat Jalan Form */}
               {showCutSjPanel && !isCuttingLocked && (
                 <form
                   onSubmit={(e) => {
@@ -827,8 +892,8 @@ export function ProductionOrderWorkflowModal({
                   }}
                   className="rounded-xl border border-primary/30 bg-primary/5 p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs"
                 >
-                  <div className="sm:col-span-3 flex items-center justify-between">
-                    <span className="font-semibold text-sm">Buat Surat Jalan Pengiriman Kain ke Pemotong</span>
+                  <div className="sm:col-span-3 font-semibold text-sm">
+                    Buat Surat Jalan Pengiriman Kain ke Pemotong
                   </div>
                   <div>
                     <label className="block text-muted-foreground mb-1">Vendor Pemotong</label>
@@ -836,10 +901,10 @@ export function ProductionOrderWorkflowModal({
                       required
                       value={cutDispForm.cutter_vendor_id}
                       onChange={(e) => setCutDispForm({ ...cutDispForm, cutter_vendor_id: e.target.value })}
-                      className="w-full h-9 rounded-lg border border-border bg-background px-2"
+                      className="w-full h-9 rounded-lg border border-input bg-background px-2"
                     >
                       <option value="">Pilih Pemotong...</option>
-                      {vendors.map((v) => (
+                      {cutterVendors.map((v) => (
                         <option key={v.id} value={v.id}>
                           {v.name} ({v.work_type})
                         </option>
@@ -852,7 +917,7 @@ export function ProductionOrderWorkflowModal({
                       required
                       value={cutDispForm.fabric_id}
                       onChange={(e) => setCutDispForm({ ...cutDispForm, fabric_id: e.target.value })}
-                      className="w-full h-9 rounded-lg border border-border bg-background px-2"
+                      className="w-full h-9 rounded-lg border border-input bg-background px-2"
                     >
                       {fabrics.map((f) => (
                         <option key={f.id} value={f.id}>
@@ -862,17 +927,16 @@ export function ProductionOrderWorkflowModal({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-muted-foreground mb-1">
-                      Kuantitas Kain ({order.fabric_items?.unit ?? "roll"})
-                    </label>
+                    <label className="block text-muted-foreground mb-1">Kuantitas Kain (roll)</label>
                     <input
                       type="number"
                       step="0.01"
                       min="0.1"
                       required
+                      placeholder="Isi jumlah roll"
                       value={cutDispForm.qty_sent}
                       onChange={(e) => setCutDispForm({ ...cutDispForm, qty_sent: e.target.value })}
-                      className="w-full h-9 rounded-lg border border-border bg-background px-3"
+                      className="w-full h-9 rounded-lg border border-input bg-background px-3 tabular-nums"
                     />
                   </div>
                   <DateInputDDMMYY
@@ -884,15 +948,15 @@ export function ProductionOrderWorkflowModal({
                     placeholder="Supir / Kurir"
                     value={cutDispForm.driver_name}
                     onChange={(e) => setCutDispForm({ ...cutDispForm, driver_name: e.target.value })}
-                    className="h-9 rounded-lg border border-border bg-background px-3"
+                    className="h-9 rounded-lg border border-input bg-background px-3"
                   />
                   <input
                     placeholder="No. Kendaraan / Catatan"
                     value={cutDispForm.vehicle_no}
                     onChange={(e) => setCutDispForm({ ...cutDispForm, vehicle_no: e.target.value })}
-                    className="h-9 rounded-lg border border-border bg-background px-3"
+                    className="h-9 rounded-lg border border-input bg-background px-3"
                   />
-                  <div className="sm:col-span-3 flex justify-end gap-2">
+                  <div className="sm:col-span-3 flex justify-end">
                     <Button type="submit" size="sm" disabled={busy}>
                       Terbitkan Surat Jalan Pemotong
                     </Button>
@@ -900,91 +964,91 @@ export function ProductionOrderWorkflowModal({
                 </form>
               )}
 
-              {/* FINAL LOCKED STEP 3 READ-ONLY TABLE */}
               {isCuttingLocked ? (
                 <div className="space-y-4 rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-4">
-                  <div className="flex items-center justify-between gap-2 text-emerald-700 dark:text-emerald-300">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-emerald-700 dark:text-emerald-300">
                     <div className="flex items-center gap-2 font-semibold text-sm">
                       <Lock className="h-4 w-4" />
-                      Step 3 — Pemotongan Selesai &amp; Terkunci (Read-Only)
+                      Pemotongan Selesai &amp; Terkunci
                     </div>
-                    <Badge className="bg-emerald-600 text-white">Selesai &amp; Terverifikasi</Badge>
+                    <Badge className="bg-emerald-600 text-white tabular-nums">
+                      Total: {metrics.cutTotal} pcs
+                    </Badge>
                   </div>
 
-                  {/* Step 3 Fabric Summary Table */}
-                  <div className="border border-emerald-500/30 rounded-xl overflow-x-auto bg-background">
-                    <table className="w-full text-xs">
-                      <thead className="bg-emerald-500/10 border-b border-emerald-500/20 whitespace-nowrap">
-                        <tr>
-                          <th className="text-left px-3 py-2">Jenis Kain &amp; Warna</th>
-                          <th className="text-right px-3 py-2">Terkirim</th>
-                          <th className="text-right px-3 py-2">Terpakai</th>
-                          <th className="text-right px-3 py-2">Rusak</th>
-                          <th className="text-right px-3 py-2">Hilang</th>
-                          <th className="text-right px-3 py-2">Sisa</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border/60">
-                        {finalizedFabricSummary.map((fb) => (
-                          <tr key={fb.fabric_id} className="whitespace-nowrap">
-                            <td className="px-3 py-2 font-medium">
-                              {fb.fabric_name} ({fb.color})
-                            </td>
-                            <td className="px-3 py-2 text-right tabular-nums">
-                              {fb.sent_qty} {fb.unit ?? ""}
-                            </td>
-                            <td className="px-3 py-2 text-right tabular-nums font-medium">
-                              {fb.used_qty} {fb.unit ?? ""}
-                            </td>
-                            <td className="px-3 py-2 text-right tabular-nums text-rose-600">
-                              {fb.damaged_qty} {fb.unit ?? ""}
-                            </td>
-                            <td className="px-3 py-2 text-right tabular-nums text-rose-600">
-                              {fb.missing_qty} {fb.unit ?? ""}
-                            </td>
-                            <td className="px-3 py-2 text-right tabular-nums text-emerald-600 font-semibold">
-                              {fb.leftover_qty} {fb.unit ?? ""}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  {/* Step 3 SKU Cut Summary Table */}
                   <div className="border border-emerald-500/30 rounded-xl overflow-x-auto bg-background">
                     <table className="w-full text-xs">
                       <thead className="bg-emerald-500/10 border-b border-emerald-500/20 whitespace-nowrap">
                         <tr>
                           <th className="text-left px-3 py-2">SKU</th>
-                          <th className="text-left px-3 py-2">Produk / Varian</th>
-                          <th className="text-right px-3 py-2">Rencana</th>
-                          <th className="text-right px-3 py-2">Hasil Potong Selesai</th>
+                          <th className="text-left px-3 py-2">Produk · Warna · Size</th>
+                          <th className="text-left px-3 py-2">Kain</th>
+                          <th className="text-right px-3 py-2">Roll</th>
+                          <th className="text-right px-3 py-2">Hasil Cutting</th>
+                          <th className="text-right px-3 py-2">Sudah Dialokasi</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/60">
-                        {order.production_order_items.map((it) => (
-                          <tr key={it.id} className="whitespace-nowrap">
-                            <td className="px-3 py-2 font-mono">{it.sku}</td>
-                            <td className="px-3 py-2">
-                              {it.product_name} ({it.color}/{it.size})
-                            </td>
-                            <td className="px-3 py-2 text-right tabular-nums">{it.target_qty} pcs</td>
-                            <td className="px-3 py-2 text-right tabular-nums font-bold text-emerald-600">
-                              {it.cut_completed_qty ?? 0} pcs
-                            </td>
-                          </tr>
-                        ))}
+                        {items.map((it) => {
+                          const fab =
+                            it.fabric_items ??
+                            fabrics.find((f) => f.id === (it.fabric_id || order.fabric_id));
+                          const itemAlloc = sewingAllocations
+                            .filter((a) => a.production_order_item_id === it.id)
+                            .reduce((s, a) => s + Number(a.allocated_qty ?? 0), 0);
+                          return (
+                            <tr key={it.id} className="whitespace-nowrap">
+                              <td className="px-3 py-2 font-mono">{it.sku}</td>
+                              <td className="px-3 py-2">
+                                {it.product_name} ({it.color}/{it.size})
+                              </td>
+                              <td className="px-3 py-2 text-muted-foreground">
+                                {fab ? `${fab.name} (${fab.color})` : "-"}
+                              </td>
+                              <td className="px-3 py-2 text-right tabular-nums">
+                                {it.estimated_fabric_qty ?? 0} roll
+                              </td>
+                              <td className="px-3 py-2 text-right tabular-nums font-bold text-emerald-600 dark:text-emerald-400">
+                                {it.cut_completed_qty ?? 0} pcs
+                              </td>
+                              <td className="px-3 py-2 text-right tabular-nums">
+                                {itemAlloc}/{it.cut_completed_qty ?? 0} pcs
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
+                      <tfoot className="bg-muted/40 border-t border-border font-bold whitespace-nowrap">
+                        <tr>
+                          <td colSpan={3} className="px-3 py-2">
+                            TOTAL ({items.length} SKU)
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">{metrics.rollTotal} roll</td>
+                          <td className="px-3 py-2 text-right tabular-nums text-emerald-600 dark:text-emerald-400">
+                            {metrics.cutTotal} pcs
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {metrics.allocatedTotal}/{metrics.cutTotal} pcs
+                          </td>
+                        </tr>
+                      </tfoot>
                     </table>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <Button type="button" size="sm" onClick={() => setTab("cmt")}>
+                      Lanjut: Pilih &amp; Bagi Vendor Jahit
+                      <ArrowRight className="h-3.5 w-3.5 ml-1.5" />
+                    </Button>
                   </div>
                 </div>
               ) : (
                 <>
-                  {/* Pending cutting dispatches quick verification */}
                   {dispatches.filter((d) => (d.stage ?? "CUTTING") === "CUTTING").length > 0 && (
                     <div className="space-y-2 rounded-xl border border-border p-3 bg-muted/15">
-                      <p className="text-xs font-semibold text-muted-foreground">Status Pengiriman Kain ke Pemotong:</p>
+                      <p className="text-xs font-semibold text-muted-foreground">
+                        Status Pengiriman Kain ke Pemotong:
+                      </p>
                       {dispatches
                         .filter((d) => (d.stage ?? "CUTTING") === "CUTTING")
                         .map((d) => (
@@ -1006,7 +1070,7 @@ export function ProductionOrderWorkflowModal({
                                 className={
                                   d.verification_status === "VERIFIED"
                                     ? "bg-emerald-600 text-white"
-                                    : "bg-amber-400/20 text-amber-800"
+                                    : "bg-amber-400/20 text-amber-800 dark:text-amber-300"
                                 }
                               >
                                 {d.verification_status ?? "VERIFIED"}
@@ -1024,8 +1088,7 @@ export function ProductionOrderWorkflowModal({
                                     })
                                   }
                                 >
-                                  <CheckCircle2 className="h-3.5 w-3.5 mr-1 text-emerald-600" />
-                                  Verifikasi Sampai
+                                  Verifikasi
                                 </Button>
                               )}
                             </div>
@@ -1034,135 +1097,85 @@ export function ProductionOrderWorkflowModal({
                     </div>
                   )}
 
-                  {/* Step 1: Verifikasi Kain Sampai per Jenis Kain (Rusak, Hilang, Sisa columns) */}
-                  <div className="rounded-xl border border-border p-4 space-y-3">
-                    <h3 className="font-semibold text-sm flex items-center gap-2">
-                      <ClipboardCheck className="h-4 w-4 text-amber-600" />
-                      Step 1 — Verifikasi Kain per Jenis Kain (Terpakai, Rusak, Hilang, Sisa)
-                    </h3>
-                    <div className="border border-border rounded-xl overflow-x-auto">
-                      <table className="w-full text-xs">
-                        <thead className="bg-muted/50 border-b border-border whitespace-nowrap">
-                          <tr>
-                            <th className="text-left px-3 py-2">Jenis Kain &amp; Warna</th>
-                            <th className="text-right px-2 py-2">Terkirim</th>
-                            <th className="text-right px-2 py-2">Terpakai</th>
-                            <th className="text-right px-2 py-2">Rusak</th>
-                            <th className="text-right px-2 py-2">Hilang</th>
-                            <th className="text-right px-2 py-2">Sisa</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border/60">
-                          {poFabrics.map((f) => {
-                            const val = fabricVerifyDraft[f.fabric_id] ?? {
-                              sent_qty: String(f.sent_qty),
-                              used_qty: String(f.sent_qty),
-                              damaged_qty: "0",
-                              missing_qty: "0",
-                              leftover_qty: "0",
-                            };
-                            const updateField = (
-                              field: "sent_qty" | "used_qty" | "damaged_qty" | "missing_qty" | "leftover_qty",
-                              v: string
-                            ) => {
-                              setFabricVerifyDraft((prev) => ({
-                                ...prev,
-                                [f.fabric_id]: { ...val, [field]: v },
-                              }));
-                            };
-                            return (
-                              <tr key={f.fabric_id} className="whitespace-nowrap">
-                                <td className="px-3 py-2 font-medium">
-                                  {f.fabric_name} ({f.color}) <span className="text-muted-foreground">{f.unit}</span>
-                                </td>
-                                {(["sent_qty", "used_qty", "damaged_qty", "missing_qty", "leftover_qty"] as const).map(
-                                  (fld) => (
-                                    <td key={fld} className="px-2 py-2 text-right">
-                                      <input
-                                        type="number"
-                                        step="0.01"
-                                        min="0"
-                                        value={val[fld]}
-                                        onChange={(e) => updateField(fld, e.target.value)}
-                                        className="w-20 h-8 rounded border border-border bg-background px-2 text-right tabular-nums"
-                                      />
-                                    </td>
-                                  )
-                                )}
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-
-                  {/* Step 2: Verifikasi Barang Selesai Dipotong (per SKU) */}
                   <div className="rounded-xl border border-border p-4 space-y-4">
                     <h3 className="font-semibold text-sm flex items-center gap-2">
                       <Scissors className="h-4 w-4 text-emerald-600" />
-                      Step 2 — Verifikasi Barang Selesai Dipotong per SKU
+                      Verifikasi Barang Selesai Dipotong per SKU
                     </h3>
                     <div className="border border-border rounded-xl overflow-x-auto">
                       <table className="w-full text-xs">
                         <thead className="bg-muted/50 border-b border-border whitespace-nowrap">
                           <tr>
                             <th className="text-left px-3 py-2">SKU</th>
-                            <th className="text-left px-3 py-2">Produk / Varian</th>
-                            <th className="text-right px-3 py-2">Roll Digunakan</th>
+                            <th className="text-left px-3 py-2">Produk · Warna · Size</th>
+                            <th className="text-left px-3 py-2">Kain</th>
+                            <th className="text-right px-3 py-2">Roll</th>
                             <th className="text-right px-3 py-2">Hasil Cutting Aktual (pcs)</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border/60">
-                          {order.production_order_items.map((it) => (
-                            <tr key={it.id} className="whitespace-nowrap">
-                              <td className="px-3 py-2 font-mono">{it.sku}</td>
-                              <td className="px-3 py-2">
-                                {it.product_name} ({it.color}/{it.size})
-                              </td>
-                              <td className="px-3 py-2 text-right tabular-nums">
-                                {it.estimated_fabric_qty ?? 0} roll
-                              </td>
-                              <td className="px-3 py-2 text-right">
-                                <input
-                                  type="number"
-                                  min="0"
-                                  value={cutResult.skuCutQty[it.id] ?? "0"}
-                                  onChange={(e) =>
-                                    setCutResult({
-                                      ...cutResult,
-                                      skuCutQty: { ...cutResult.skuCutQty, [it.id]: e.target.value },
-                                    })
-                                  }
-                                  className="w-24 h-8 rounded border border-border bg-background px-2 text-right tabular-nums"
-                                />
-                              </td>
-                            </tr>
-                          ))}
+                          {items.map((it) => {
+                            const fab =
+                              it.fabric_items ??
+                              fabrics.find((f) => f.id === (it.fabric_id || order.fabric_id));
+                            return (
+                              <tr key={it.id} className="whitespace-nowrap">
+                                <td className="px-3 py-2 font-mono">{it.sku}</td>
+                                <td className="px-3 py-2">
+                                  {it.product_name} ({it.color}/{it.size})
+                                </td>
+                                <td className="px-3 py-2 text-muted-foreground">
+                                  {fab ? `${fab.name} (${fab.color})` : "-"}
+                                </td>
+                                <td className="px-3 py-2 text-right tabular-nums">
+                                  {it.estimated_fabric_qty ?? 0} roll
+                                </td>
+                                <td className="px-3 py-2 text-right">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    placeholder="Isi pcs"
+                                    value={cutResult.skuCutQty[it.id] ?? ""}
+                                    onChange={(e) =>
+                                      setCutResult({
+                                        ...cutResult,
+                                        skuCutQty: { ...cutResult.skuCutQty, [it.id]: e.target.value },
+                                      })
+                                    }
+                                    className="w-24 h-8 rounded-md border border-input bg-background px-2 text-right tabular-nums"
+                                  />
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
+                        <tfoot className="bg-muted/40 border-t border-border font-bold whitespace-nowrap">
+                          <tr>
+                            <td colSpan={3} className="px-3 py-2">
+                              TOTAL ({items.length} SKU)
+                            </td>
+                            <td className="px-3 py-2 text-right tabular-nums">{metrics.rollTotal} roll</td>
+                            <td className="px-3 py-2 text-right tabular-nums text-emerald-600 dark:text-emerald-400">
+                              {totalCutInput} pcs
+                            </td>
+                          </tr>
+                        </tfoot>
                       </table>
                     </div>
 
-                    <div className="text-xs space-y-2">
+                    <div className="text-xs space-y-1">
                       <label className="block text-muted-foreground">
-                        Alasan Selisih / Catatan Verifikasi (wajib diisi jika terdapat rusak/hilang atau potong &lt; target)
+                        Catatan Hasil Pemotongan (opsional)
                       </label>
                       <input
-                        placeholder="Catatan hasil pemotongan atau alasan selisih kain..."
+                        placeholder="Catatan hasil pemotongan..."
                         value={cutResult.discrepancy_reason}
-                        onChange={(e) => setCutResult({ ...cutResult, discrepancy_reason: e.target.value })}
-                        className="w-full h-9 rounded-lg border border-border bg-background px-3"
+                        onChange={(e) =>
+                          setCutResult({ ...cutResult, discrepancy_reason: e.target.value })
+                        }
+                        className="w-full h-9 rounded-lg border border-input bg-background px-3"
                       />
                     </div>
-
-                    <label className="flex items-center gap-2 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={cutResult.discrepancy_confirmed}
-                        onChange={(e) => setCutResult({ ...cutResult, discrepancy_confirmed: e.target.checked })}
-                      />
-                      Saya memverifikasi hasil potong dan mengonfirmasi catatan kain rusak/hilang/sisa.
-                    </label>
 
                     <div className="flex flex-wrap justify-end gap-2">
                       <Button
@@ -1177,7 +1190,7 @@ export function ProductionOrderWorkflowModal({
                       <Button
                         type="button"
                         size="sm"
-                        disabled={busy}
+                        disabled={busy || totalCutInput <= 0}
                         onClick={() => setConfirmReq({ kind: "save_cutting", finalize: true })}
                       >
                         Selesaikan &amp; Kunci Pemotongan
@@ -1188,10 +1201,12 @@ export function ProductionOrderWorkflowModal({
                       <div className="pt-3 border-t border-border/60 space-y-1.5 text-xs">
                         <p className="font-semibold text-muted-foreground">Riwayat Update Pemotongan:</p>
                         {cutVerifs.map((v) => (
-                          <div key={v.id} className="p-2 rounded-lg bg-muted/30 flex flex-wrap justify-between gap-2">
+                          <div
+                            key={v.id}
+                            className="p-2 rounded-lg bg-muted/30 flex flex-wrap justify-between gap-2"
+                          >
                             <span>
-                              Selesai: <strong>{v.cut_pcs_qty} pcs</strong> · Terpakai: {v.fabric_used_qty} · Rusak:{" "}
-                              {v.damaged_fabric_qty} · Hilang: {v.missing_fabric_qty} · Sisa: {v.leftover_fabric_qty}
+                              Selesai: <strong>{v.cut_pcs_qty} pcs</strong>
                               {v.discrepancy_reason ? ` (${v.discrepancy_reason})` : ""}
                             </span>
                             <span className="text-muted-foreground whitespace-nowrap">
@@ -1207,306 +1222,131 @@ export function ProductionOrderWorkflowModal({
             </div>
           )}
 
-          {/* TAB 2: PENJAHITAN / CMT */}
+          {/* TAB 2: PENJAHITAN & PEMILIHAN / PEMBAGIAN BEBAS MULTI-VENDOR */}
           {tab === "cmt" && (
             <div className="space-y-4">
-              {/* Dedicated Surat Jalan CMT Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-border bg-muted/20">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-semibold">Surat Jalan CMT:</span>
-                  {cmtSjs.length === 0 ? (
-                    <span className="text-muted-foreground">Belum ada Surat Jalan CMT.</span>
-                  ) : (
-                    cmtSjs.map((sj) => (
-                      <button
-                        key={sj.id}
-                        type="button"
-                        onClick={() => setPreviewSj(sj)}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border font-mono text-[11px] transition-colors ${
-                          sj.verification_status === "VERIFIED"
-                            ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-700"
-                            : "bg-background border-border hover:bg-muted"
-                        }`}
-                      >
-                        <FileText className="h-3 w-3" />
-                        {sj.sj_number}
-                      </button>
-                    ))
-                  )}
+              {/* Issued Surat Jalan CMT quick bar */}
+              {cmtSjs.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl border border-border bg-muted/20 text-xs">
+                  <span className="font-semibold">Surat Jalan CMT Terbit:</span>
+                  {cmtSjs.map((sj) => (
+                    <button
+                      key={sj.id}
+                      type="button"
+                      onClick={() => setPreviewSj(sj)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border font-mono text-[11px] transition-colors ${
+                        sj.verification_status === "VERIFIED"
+                          ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
+                          : "bg-background border-border hover:bg-muted"
+                      }`}
+                    >
+                      <FileText className="h-3 w-3" />
+                      {sj.sj_number}
+                    </button>
+                  ))}
                 </div>
-                {!isSewingLocked && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={showCmtSjPanel ? "default" : "outline"}
-                    disabled={cutAvailableTotal <= 0 && !showCmtSjPanel}
-                    onClick={() => setShowCmtSjPanel((v) => !v)}
-                  >
-                    <FileText className="h-3.5 w-3.5 mr-1.5" />
-                    {showCmtSjPanel ? "Tutup Form Surat Jalan" : `Surat Jalan CMT (${cutAvailableTotal} pcs)`}
-                  </Button>
-                )}
-              </div>
-
-              {/* Dedicated Collapsible CMT Surat Jalan Form */}
-              {showCmtSjPanel && !isSewingLocked && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    setConfirmReq({ kind: "cmt_sj" });
-                  }}
-                  className="rounded-xl border border-primary/30 bg-primary/5 p-4 space-y-3 text-xs"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-sm">Buat Surat Jalan Pengiriman Hasil Potong ke Vendor CMT</span>
-                    <Badge variant="outline">Tersedia: {cutAvailableTotal} pcs</Badge>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-muted-foreground mb-1">Vendor CMT</label>
-                      <select
-                        required
-                        value={cmtForm.vendor_id}
-                        onChange={(e) => setCmtForm({ ...cmtForm, vendor_id: e.target.value })}
-                        className="w-full h-9 rounded-lg border border-border bg-background px-2"
-                      >
-                        <option value="">Pilih Vendor Penjahitan...</option>
-                        {(cmtVendors.length > 0 ? cmtVendors : vendors).map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {v.name} ({v.work_type})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-muted-foreground mb-1">Tanggal Kirim</label>
-                      <DateInputDDMMYY
-                        required
-                        value={cmtForm.dispatch_date}
-                        onChange={(v) => setCmtForm({ ...cmtForm, dispatch_date: v })}
-                        className="w-full"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-muted-foreground mb-1">Supir / No. Kendaraan</label>
-                      <input
-                        placeholder="Nama kurir / plat"
-                        value={cmtForm.driver_name}
-                        onChange={(e) => setCmtForm({ ...cmtForm, driver_name: e.target.value })}
-                        className="w-full h-9 rounded-lg border border-border bg-background px-3"
-                      />
-                    </div>
-                  </div>
-                  <div className="border border-border rounded-xl overflow-x-auto bg-background">
-                    <table className="w-full text-xs">
-                      <thead className="bg-muted/50 border-b border-border whitespace-nowrap">
-                        <tr>
-                          <th className="text-left px-3 py-2">SKU</th>
-                          <th className="text-right px-3 py-2">Hasil Potong</th>
-                          <th className="text-right px-3 py-2">Sudah ke CMT</th>
-                          <th className="text-right px-3 py-2">Sisa Tersedia</th>
-                          <th className="text-right px-3 py-2">Kirim Sekarang (pcs)</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border/60">
-                        {order.production_order_items.map((it) => {
-                          const avail = Math.max(0, Number(it.cut_completed_qty ?? 0) - Number(it.cmt_dispatched_qty ?? 0));
-                          return (
-                            <tr key={it.id} className="whitespace-nowrap">
-                              <td className="px-3 py-2 font-mono">{it.sku}</td>
-                              <td className="px-3 py-2 text-right tabular-nums">{it.cut_completed_qty ?? 0}</td>
-                              <td className="px-3 py-2 text-right tabular-nums">{it.cmt_dispatched_qty ?? 0}</td>
-                              <td className="px-3 py-2 text-right font-semibold tabular-nums">{avail}</td>
-                              <td className="px-3 py-2 text-right">
-                                <input
-                                  type="number"
-                                  min="0"
-                                  max={avail}
-                                  value={cmtForm.skuSendQty[it.id] ?? "0"}
-                                  onChange={(e) =>
-                                    setCmtForm({
-                                      ...cmtForm,
-                                      skuSendQty: { ...cmtForm.skuSendQty, [it.id]: e.target.value },
-                                    })
-                                  }
-                                  className="w-24 h-8 rounded border border-border bg-background px-2 text-right tabular-nums"
-                                />
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                  <div className="flex justify-end">
-                    <Button type="submit" size="sm" disabled={busy || cutAvailableTotal <= 0}>
-                      Terbitkan Surat Jalan CMT
-                    </Button>
-                  </div>
-                </form>
               )}
 
-              {/* Locked Green Read-Only View When All Sewing Verified */}
-              {isSewingLocked ? (
-                <div className="space-y-4 rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-4">
-                  <div className="flex items-center justify-between gap-2 text-emerald-700 dark:text-emerald-300">
-                    <div className="flex items-center gap-2 font-semibold text-sm">
-                      <Lock className="h-4 w-4" />
-                      Penjahitan Selesai &amp; Terkunci (Read-Only)
-                    </div>
-                    <Badge className="bg-emerald-600 text-white">
-                      {order.completed_sewing_qty} / {order.target_qty} pcs Terjahit
-                    </Badge>
-                  </div>
-
-                  <div className="border border-emerald-500/30 rounded-xl overflow-x-auto bg-background">
-                    <table className="w-full text-xs">
-                      <thead className="bg-emerald-500/10 border-b border-emerald-500/20 whitespace-nowrap">
-                        <tr>
-                          <th className="text-left px-3 py-2">SKU</th>
-                          <th className="text-left px-3 py-2">Produk</th>
-                          <th className="text-right px-3 py-2">Rencana</th>
-                          <th className="text-right px-3 py-2">Hasil Potong</th>
-                          <th className="text-right px-3 py-2">Dikirim CMT</th>
-                          <th className="text-right px-3 py-2">Status Jahit</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border/60">
-                        {order.production_order_items.map((it) => (
-                          <tr key={it.id} className="whitespace-nowrap">
-                            <td className="px-3 py-2 font-mono">{it.sku}</td>
-                            <td className="px-3 py-2">
-                              {it.product_name} ({it.color}/{it.size})
-                            </td>
-                            <td className="px-3 py-2 text-right tabular-nums">{it.target_qty} pcs</td>
-                            <td className="px-3 py-2 text-right tabular-nums">{it.cut_completed_qty ?? 0} pcs</td>
-                            <td className="px-3 py-2 text-right tabular-nums">{it.cmt_dispatched_qty ?? 0} pcs</td>
-                            <td className="px-3 py-2 text-right font-semibold text-emerald-600">Selesai Jahit</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+              {metrics.cutTotal <= 0 ? (
+                <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-6 text-center space-y-2">
+                  <p className="font-semibold text-sm text-amber-800 dark:text-amber-300">
+                    Hasil Cutting Belum Dicatat
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Catat hasil cutting aktual (pcs) terlebih dahulu di tab{" "}
+                    <strong>1. Pemotongan</strong> sebelum memilih dan membagi vendor penjahitan.
+                  </p>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setTab("cutting")}>
+                    Buka Tab Pemotongan
+                  </Button>
                 </div>
               ) : (
                 <>
-                  {dispatches.filter((d) => d.stage === "CMT").length > 0 && (
-                    <div className="space-y-2 rounded-xl border border-border p-3 bg-muted/15">
-                      <p className="text-xs font-semibold text-muted-foreground">Pengiriman Hasil Potong ke Vendor CMT:</p>
-                      {dispatches
-                        .filter((d) => d.stage === "CMT")
-                        .map((d) => (
-                          <div
-                            key={d.id}
-                            className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-background border border-border text-xs"
-                          >
-                            <div className="whitespace-nowrap">
-                              <span className="font-mono font-semibold">{d.dispatch_no}</span> ·{" "}
-                              <span>{d.production_vendors?.name ?? "-"}</span> ·{" "}
-                              <strong>{d.pcs_qty ?? d.qty_sent} pcs</strong> · {formatDate(d.dispatch_date)}
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <Badge
-                                variant={d.verification_status === "VERIFIED" ? "default" : "secondary"}
-                                className={
-                                  d.verification_status === "VERIFIED"
-                                    ? "bg-emerald-600 text-white"
-                                    : "bg-amber-400/20 text-amber-800"
-                                }
-                              >
-                                {d.verification_status ?? "VERIFIED"}
-                              </Badge>
-                              {d.verification_status === "PENDING_VERIFICATION" && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    setConfirmReq({
-                                      kind: "verify_dispatch",
-                                      dispatchId: d.id,
-                                      dispatchNo: d.dispatch_no,
-                                    })
-                                  }
-                                >
-                                  Verifikasi &amp; Mulai Jahit
-                                </Button>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                    </div>
-                  )}
-
-                  {/* Step 1: Verifikasi Barang Jadi (Update Progres Jahit) */}
-                  <div className="rounded-xl border border-border p-4 space-y-3 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
+                  {/* Live SKU Allocation Rollup Summary */}
+                  <div className="rounded-xl border border-border bg-muted/15 p-4 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <p className="font-semibold text-sm">Step 1 — Verifikasi Barang Jadi / Selesai Jahit (Update)</p>
+                        <p className="font-semibold text-sm flex items-center gap-2">
+                          <Shirt className="h-4 w-4 text-primary" />
+                          Ringkasan Alokasi per SKU (Sinkron Total PO)
+                        </p>
                         <p className="text-muted-foreground mt-0.5">
-                          Dikirim CMT: <strong>{order.cmt_dispatched_qty ?? 0} pcs</strong> · Sedang dijahit:{" "}
-                          <strong className="text-blue-600">{order.in_production_qty} pcs</strong> · Selesai dijahit:{" "}
-                          <strong className="text-emerald-600">{order.completed_sewing_qty} pcs</strong>
+                          Bagi hasil cutting sesuka hati ke satu atau beberapa vendor jahit. Tidak ada batas persentase — total per SKU tidak boleh melebihi hasil cutting aktual.
                         </p>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          min="1"
-                          placeholder="Qty selesai jahit"
-                          value={sewingAddQty}
-                          onChange={(e) => setSewingAddQty(e.target.value)}
-                          className="w-36 h-9 rounded-lg border border-border bg-background px-3 tabular-nums"
-                        />
-                        <Button
-                          size="sm"
-                          disabled={busy || !sewingAddQty}
-                          onClick={() => setConfirmReq({ kind: "sewing_progress" })}
-                        >
-                          Verifikasi Selesai Jahit
-                        </Button>
-                      </div>
+                      <Badge
+                        variant="outline"
+                        className={`text-xs font-bold tabular-nums px-3 py-1 ${
+                          hasAnyOverAlloc
+                            ? "border-rose-500 text-rose-600 dark:text-rose-400 bg-rose-500/10"
+                            : totalDraftRemaining === 0
+                            ? "border-emerald-500 text-emerald-700 dark:text-emerald-300 bg-emerald-500/10"
+                            : "border-amber-500 text-amber-700 dark:text-amber-300 bg-amber-500/10"
+                        }`}
+                      >
+                        Sisa: {totalDraftRemaining}/{metrics.cutTotal} pcs
+                      </Badge>
                     </div>
 
-                    <div className="border border-border rounded-xl overflow-x-auto">
+                    <div className="border border-border rounded-xl overflow-x-auto bg-background">
                       <table className="w-full text-xs">
                         <thead className="bg-muted/50 border-b border-border whitespace-nowrap">
                           <tr>
                             <th className="text-left px-3 py-2">SKU</th>
-                            <th className="text-left px-3 py-2">Produk</th>
-                            <th className="text-right px-3 py-2">Hasil Cutting</th>
-                            <th className="text-right px-3 py-2">Sudah Dialokasikan</th>
-                            <th className="text-right px-3 py-2">Belum Dialokasikan</th>
-                            <th className="text-left px-3 py-2">Distribusi Vendor Penjahitan</th>
+                            <th className="text-left px-3 py-2">Produk · Kain · Warna · Size</th>
+                            <th className="text-right px-3 py-2">Cutting</th>
+                            <th className="text-right px-3 py-2">Dialokasikan</th>
+                            <th className="text-right px-3 py-2">Sisa/Total</th>
+                            <th className="text-left px-3 py-2">Distribusi Vendor</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-border/60">
-                          {order.production_order_items.map((it) => {
-                            const cutQty = Number(it.cut_completed_qty ?? 0);
-                            const allocQty = Number(it.cmt_dispatched_qty ?? 0);
-                            const unallocated = Math.max(0, cutQty - allocQty);
-                            const itemAllocs = sewingAllocations.filter((a) => a.production_order_item_id === it.id);
+                        <tbody className="divide-y divide-border/50">
+                          {items.map((it) => {
+                            const sum = allocSummaryByItem[it.id];
+                            const fab =
+                              it.fabric_items ??
+                              fabrics.find((f) => f.id === (it.fabric_id || order.fabric_id));
+                            const activeVendorsForSku = vendorDrafts
+                              .filter((vd) => vd.vendor_id && Number(vd.qtyByItem[it.id] || 0) > 0)
+                              .map((vd) => {
+                                const vn =
+                                  sewingVendors.find((v) => v.id === vd.vendor_id)?.name ?? "Vendor";
+                                return `${vn}: ${Number(vd.qtyByItem[it.id] || 0)}`;
+                              });
                             return (
                               <tr key={it.id} className="whitespace-nowrap">
-                                <td className="px-3 py-2 font-mono">{it.sku}</td>
+                                <td className="px-3 py-2 font-mono font-medium">{it.sku}</td>
+                                <td className="px-3 py-2 text-muted-foreground">
+                                  <span className="text-foreground font-medium">{it.product_name}</span> ·{" "}
+                                  {fab?.name ?? "-"} · {it.color} · {it.size}
+                                </td>
+                                <td className="px-3 py-2 text-right tabular-nums font-medium">
+                                  {sum?.cutQty ?? 0} pcs
+                                </td>
+                                <td className="px-3 py-2 text-right tabular-nums text-sky-600 dark:text-sky-400 font-semibold">
+                                  {sum?.allocatedDraft ?? 0} pcs
+                                </td>
+                                <td className="px-3 py-2 text-right tabular-nums">
+                                  <span
+                                    className={
+                                      sum?.isOver
+                                        ? "font-bold text-rose-600 dark:text-rose-400"
+                                        : sum?.remaining === 0
+                                        ? "font-bold text-emerald-600 dark:text-emerald-400"
+                                        : "font-bold text-foreground"
+                                    }
+                                  >
+                                    {sum?.remaining ?? 0}/{sum?.cutQty ?? 0}
+                                  </span>
+                                </td>
                                 <td className="px-3 py-2">
-                                  {it.product_name} ({it.color}/{it.size})
-                                </td>
-                                <td className="px-3 py-2 text-right tabular-nums font-medium">{cutQty} pcs</td>
-                                <td className="px-3 py-2 text-right tabular-nums text-sky-600 font-medium">
-                                  {allocQty} pcs
-                                </td>
-                                <td className="px-3 py-2 text-right tabular-nums font-semibold text-amber-600">
-                                  {unallocated} pcs
-                                </td>
-                                <td className="px-3 py-2">
-                                  {itemAllocs.length === 0 ? (
-                                    <span className="text-muted-foreground">Belum ada alokasi vendor</span>
+                                  {activeVendorsForSku.length === 0 ? (
+                                    <span className="text-muted-foreground">Belum dibagi</span>
                                   ) : (
                                     <div className="flex flex-wrap gap-1">
-                                      {itemAllocs.map((al) => (
-                                        <Badge key={al.id} variant="outline" className="text-[11px] font-normal">
-                                          {al.production_vendors?.name ?? al.vendor_name ?? "Vendor"}: {al.allocated_qty} pcs
+                                      {activeVendorsForSku.map((lbl) => (
+                                        <Badge key={lbl} variant="outline" className="text-[10px] font-normal">
+                                          {lbl}
                                         </Badge>
                                       ))}
                                     </div>
@@ -1516,7 +1356,280 @@ export function ProductionOrderWorkflowModal({
                             );
                           })}
                         </tbody>
+                        <tfoot className="bg-muted/40 border-t border-border font-bold whitespace-nowrap">
+                          <tr>
+                            <td colSpan={2} className="px-3 py-2">
+                              TOTAL ({items.length} SKU)
+                            </td>
+                            <td className="px-3 py-2 text-right tabular-nums">{metrics.cutTotal} pcs</td>
+                            <td className="px-3 py-2 text-right tabular-nums text-sky-600 dark:text-sky-400">
+                              {totalDraftAllocated} pcs
+                            </td>
+                            <td className="px-3 py-2 text-right tabular-nums">
+                              <span
+                                className={
+                                  hasAnyOverAlloc
+                                    ? "text-rose-600 dark:text-rose-400"
+                                    : totalDraftRemaining === 0
+                                    ? "text-emerald-600 dark:text-emerald-400"
+                                    : "text-foreground"
+                                }
+                              >
+                                {totalDraftRemaining}/{metrics.cutTotal}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 text-muted-foreground font-normal">
+                              {vendorDrafts.filter((v) => v.vendor_id).length} vendor aktif
+                            </td>
+                          </tr>
+                        </tfoot>
                       </table>
+                    </div>
+                  </div>
+
+                  {/* Flexible Multi-Vendor Allocation Cards */}
+                  <div className="space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-semibold text-sm">
+                        Pembagian Vendor Penjahitan ({vendorDrafts.length} vendor)
+                      </p>
+                      <Button type="button" size="sm" variant="outline" onClick={handleAddVendorBlock}>
+                        <Plus className="h-3.5 w-3.5 mr-1" />
+                        Tambah Vendor Jahit
+                      </Button>
+                    </div>
+
+                    {vendorDrafts.map((blk, bIdx) => {
+                      const vendorRcvTotal = blk.vendor_id
+                        ? (receivedTotalByVendor.get(blk.vendor_id) ?? 0)
+                        : 0;
+                      const blkTotal = items.reduce(
+                        (s, it) => s + Math.max(0, Number(blk.qtyByItem[it.id] || 0)),
+                        0
+                      );
+                      const isDup =
+                        Boolean(blk.vendor_id) && (vendorCountInDraft.get(blk.vendor_id) ?? 0) > 1;
+                      return (
+                        <div
+                          key={blk.key}
+                          className={`rounded-xl border p-3.5 space-y-3 bg-card ${
+                            isDup ? "border-rose-500/60" : "border-border"
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+                              <select
+                                ref={(el) => {
+                                  vendorSelectRefs.current[bIdx] = el;
+                                }}
+                                value={blk.vendor_id}
+                                onChange={(e) => {
+                                  const vid = e.target.value;
+                                  setVendorDrafts((prev) =>
+                                    prev.map((x) =>
+                                      x.key === blk.key ? { ...x, vendor_id: vid } : x
+                                    )
+                                  );
+                                }}
+                                className="flex-1 max-w-sm h-9 rounded-lg border border-input bg-background px-2.5 text-xs"
+                              >
+                                <option value="">Pilih Vendor Penjahitan {bIdx + 1}...</option>
+                                {sewingVendors.map((v) => (
+                                  <option key={v.id} value={v.id}>
+                                    {v.name} ({v.work_type})
+                                  </option>
+                                ))}
+                              </select>
+                              <Badge variant="secondary" className="tabular-nums">
+                                Total: {blkTotal} pcs
+                              </Badge>
+                              {vendorRcvTotal > 0 && (
+                                <Badge className="bg-emerald-600 text-white tabular-nums">
+                                  Sudah Diterima: {vendorRcvTotal} pcs
+                                </Badge>
+                              )}
+                              {isDup && (
+                                <span className="text-[11px] font-semibold text-rose-600">
+                                  Vendor duplikat — gabungkan ke satu kartu
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={!blk.vendor_id}
+                                onClick={() => handleFillRemainingForVendor(blk.key)}
+                                title="Isi otomatis sisa belum dialokasikan ke vendor ini"
+                              >
+                                <Sparkles className="h-3.5 w-3.5 mr-1" />
+                                Isi Sisa
+                              </Button>
+                              <button
+                                type="button"
+                                disabled={vendorRcvTotal > 0}
+                                onClick={() => handleRemoveVendorBlock(blk.key)}
+                                title={
+                                  vendorRcvTotal > 0
+                                    ? "Tidak bisa dihapus karena sudah ada penerimaan di Warehouse"
+                                    : "Hapus vendor dari alokasi"
+                                }
+                                className="h-9 w-9 rounded-lg border border-input bg-background text-muted-foreground hover:text-destructive disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center shrink-0"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="border border-border rounded-lg overflow-x-auto bg-background">
+                            <table className="w-full text-xs">
+                              <thead className="bg-muted/40 border-b border-border whitespace-nowrap">
+                                <tr>
+                                  <th className="text-left px-3 py-1.5">SKU</th>
+                                  <th className="text-left px-3 py-1.5">Kain / Warna / Ukuran</th>
+                                  <th className="text-right px-3 py-1.5">Sisa/Cutting</th>
+                                  {vendorRcvTotal > 0 && (
+                                    <th className="text-right px-3 py-1.5">Min. Diterima</th>
+                                  )}
+                                  <th className="text-right px-3 py-1.5">Alokasi (pcs)</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-border/50">
+                                {items.map((it) => {
+                                  const sum = allocSummaryByItem[it.id];
+                                  const fab =
+                                    it.fabric_items ??
+                                    fabrics.find((f) => f.id === (it.fabric_id || order.fabric_id));
+                                  const floor = blk.vendor_id
+                                    ? (receivedFloorMap.get(`${it.id}::${blk.vendor_id}`) ?? 0)
+                                    : 0;
+                                  const currentVal = blk.qtyByItem[it.id] ?? "";
+                                  const isUnderFloor =
+                                    blk.vendor_id !== "" &&
+                                    Number(currentVal || 0) < floor;
+                                  return (
+                                    <tr key={it.id} className="whitespace-nowrap">
+                                      <td className="px-3 py-1.5 font-mono">{it.sku}</td>
+                                      <td className="px-3 py-1.5 text-muted-foreground">
+                                        {fab?.name ?? "-"} · {it.color} · {it.size}
+                                      </td>
+                                      <td className="px-3 py-1.5 text-right tabular-nums">
+                                        <span
+                                          className={
+                                            sum?.isOver
+                                              ? "font-bold text-rose-600 dark:text-rose-400"
+                                              : "font-bold text-foreground"
+                                          }
+                                        >
+                                          {sum?.remaining ?? 0}/{sum?.cutQty ?? 0}
+                                        </span>
+                                      </td>
+                                      {vendorRcvTotal > 0 && (
+                                        <td className="px-3 py-1.5 text-right tabular-nums text-emerald-600">
+                                          {floor} pcs
+                                        </td>
+                                      )}
+                                      <td className="px-3 py-1.5 text-right">
+                                        <input
+                                          type="number"
+                                          min={floor}
+                                          placeholder="Isi pcs"
+                                          value={currentVal}
+                                          onChange={(e) => {
+                                            const val = e.target.value;
+                                            setVendorDrafts((prev) =>
+                                              prev.map((x) =>
+                                                x.key === blk.key
+                                                  ? { ...x, qtyByItem: { ...x.qtyByItem, [it.id]: val } }
+                                                  : x
+                                              )
+                                            );
+                                          }}
+                                          className={`w-24 h-8 rounded-md border px-2 text-right tabular-nums bg-background ${
+                                            sum?.isOver || isUnderFloor
+                                              ? "border-rose-500 text-rose-600"
+                                              : "border-input"
+                                          }`}
+                                        />
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {hasAnyOverAlloc && (
+                      <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                        Total alokasi melebihi hasil cutting aktual pada salah satu SKU. Kurangi jumlah agar sisa tidak minus.
+                      </p>
+                    )}
+                    {hasAnyBelowReceived && (
+                      <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                        Alokasi tidak boleh dikurangi di bawah jumlah yang sudah diterima Warehouse.
+                      </p>
+                    )}
+
+                    {/* Optional SJ date & notes + save buttons */}
+                    <div className="rounded-xl border border-border bg-muted/20 p-3.5 flex flex-wrap items-end justify-between gap-3">
+                      <div className="flex flex-wrap items-end gap-2.5 flex-1 min-w-[260px]">
+                        <div>
+                          <label className="block text-[11px] text-muted-foreground mb-1">
+                            Tanggal Kirim / Alokasi
+                          </label>
+                          <DateInputDDMMYY
+                            value={allocDispatchDate}
+                            onChange={(v) => setAllocDispatchDate(v)}
+                            className="w-36"
+                          />
+                        </div>
+                        <div className="flex-1 min-w-[180px]">
+                          <label className="block text-[11px] text-muted-foreground mb-1">
+                            Catatan (opsional)
+                          </label>
+                          <input
+                            placeholder="Catatan pembagian vendor jahit..."
+                            value={allocNotes}
+                            onChange={(e) => setAllocNotes(e.target.value)}
+                            className="w-full h-9 rounded-lg border border-input bg-background px-3 text-xs"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={
+                            busy ||
+                            hasDuplicateVendors ||
+                            hasAnyOverAlloc ||
+                            hasAnyBelowReceived
+                          }
+                          onClick={() => setConfirmReq({ kind: "save_allocations", issueSj: false })}
+                        >
+                          Simpan Alokasi Vendor
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={
+                            busy ||
+                            hasDuplicateVendors ||
+                            hasAnyOverAlloc ||
+                            hasAnyBelowReceived ||
+                            totalDraftAllocated <= 0
+                          }
+                          onClick={() => setConfirmReq({ kind: "save_allocations", issueSj: true })}
+                        >
+                          Simpan &amp; Terbitkan Surat Jalan
+                        </Button>
+                      </div>
                     </div>
                   </div>
                 </>
@@ -1524,7 +1637,7 @@ export function ProductionOrderWorkflowModal({
             </div>
           )}
 
-          {/* TAB 3: PENERIMAAN WAREHOUSE (READ-ONLY TABLE) */}
+          {/* TAB 3: PENERIMAAN WAREHOUSE (READ-ONLY) */}
           {tab === "receiving" && (
             <div className="space-y-4">
               <div
@@ -1535,20 +1648,17 @@ export function ProductionOrderWorkflowModal({
                 }`}
               >
                 <div>
-                  <p className="font-semibold">
+                  <p className="font-semibold tabular-nums">
                     Penerimaan Warehouse (Read-Only):{" "}
                     <span className="text-emerald-600 dark:text-emerald-400">
-                      {totalReceivedAccounted}/{effectiveTotalPcs} pcs (Good: {order.good_received_qty} · Defect:{" "}
-                      {order.defect_qty ?? 0})
+                      {metrics.receivedTotal}/{metrics.denom} pcs (Good: {metrics.goodTotal} · Defect:{" "}
+                      {metrics.defectTotal})
                     </span>{" "}
-                    · Sisa alokasi: <strong>{pendingWhTotal} pcs</strong> (
-                    {effectiveTotalPcs > 0
-                      ? Math.min(100, Math.round((totalReceivedAccounted / effectiveTotalPcs) * 100))
-                      : 0}
-                    %)
+                    · Sisa: <strong>{metrics.remaining} pcs</strong> ({metrics.pct}%)
                   </p>
                   <p className="text-muted-foreground mt-0.5">
-                    Semua proses input penerimaan dilakukan melalui menu <strong>Warehouse &gt; Stock In</strong>.
+                    Input penerimaan barang jadi dilakukan melalui menu{" "}
+                    <strong>Warehouse &gt; Stock In</strong>.
                   </p>
                 </div>
                 {isReceivingComplete && (
@@ -1562,19 +1672,21 @@ export function ProductionOrderWorkflowModal({
                     <tr>
                       <th className="text-left px-3 py-2">SKU</th>
                       <th className="text-left px-3 py-2">Produk &amp; Varian</th>
-                      <th className="text-right px-3 py-2">Hasil Cutting</th>
-                      <th className="text-right px-3 py-2">Alokasi CMT</th>
+                      <th className="text-right px-3 py-2">Cutting</th>
+                      <th className="text-right px-3 py-2">Alokasi</th>
                       <th className="text-right px-3 py-2">Good</th>
                       <th className="text-right px-3 py-2">Defect</th>
-                      <th className="text-right px-3 py-2">Total Diterima</th>
                       <th className="text-right px-3 py-2">Sisa</th>
                       <th className="text-left px-3 py-2">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/60">
-                    {order.production_order_items.map((it) => {
+                    {items.map((it) => {
+                      const itemAlloc = sewingAllocations
+                        .filter((a) => a.production_order_item_id === it.id)
+                        .reduce((s, a) => s + Number(a.allocated_qty ?? 0), 0);
                       const denom = Math.max(
-                        Number(it.cmt_dispatched_qty ?? 0),
+                        itemAlloc,
                         Number(it.cut_completed_qty ?? 0),
                         Number(it.target_qty ?? 0)
                       );
@@ -1584,30 +1696,34 @@ export function ProductionOrderWorkflowModal({
                         Number(it.shortage_qty ?? 0);
                       const rem = Math.max(0, denom - totRcv);
                       const done = rem === 0 && denom > 0;
-                      const pct = denom > 0 ? Math.min(100, Math.round((totRcv / denom) * 100)) : 0;
                       return (
                         <tr key={it.id} className="whitespace-nowrap">
                           <td className="px-3 py-2 font-mono">{it.sku}</td>
                           <td className="px-3 py-2">
                             {it.product_name} ({it.color}/{it.size})
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums">{it.cut_completed_qty ?? it.target_qty}</td>
-                          <td className="px-3 py-2 text-right tabular-nums">{it.cmt_dispatched_qty ?? 0}</td>
-                          <td className="px-3 py-2 text-right tabular-nums text-emerald-600 font-semibold">
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {it.cut_completed_qty ?? 0}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums text-sky-600 dark:text-sky-400">
+                            {itemAlloc}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums text-emerald-600 dark:text-emerald-400 font-semibold">
                             {it.good_received_qty}
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums text-rose-600">{it.defect_qty ?? 0}</td>
-                          <td className="px-3 py-2 text-right tabular-nums font-medium">
-                            {totRcv} ({pct}%)
+                          <td className="px-3 py-2 text-right tabular-nums text-rose-600">
+                            {it.defect_qty ?? 0}
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums text-amber-600 font-semibold">{rem}</td>
+                          <td className="px-3 py-2 text-right tabular-nums text-amber-600 font-semibold">
+                            {rem}
+                          </td>
                           <td className="px-3 py-2">
                             <span
                               className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium ${
                                 done
                                   ? "bg-emerald-600 text-white"
                                   : totRcv > 0
-                                  ? "bg-emerald-500/15 text-emerald-700"
+                                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                                   : "bg-muted text-muted-foreground"
                               }`}
                             >
@@ -1618,12 +1734,35 @@ export function ProductionOrderWorkflowModal({
                       );
                     })}
                   </tbody>
+                  <tfoot className="bg-muted/40 border-t border-border font-bold whitespace-nowrap">
+                    <tr>
+                      <td colSpan={2} className="px-3 py-2">
+                        TOTAL ({items.length} SKU)
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">{metrics.cutTotal}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-sky-600 dark:text-sky-400">
+                        {metrics.allocatedTotal}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-emerald-600 dark:text-emerald-400">
+                        {metrics.goodTotal}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-rose-600">
+                        {metrics.defectTotal}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-amber-600">
+                        {metrics.remaining}
+                      </td>
+                      <td className="px-3 py-2 tabular-nums">{metrics.pct}%</td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
 
               {sewingAllocations.length > 0 && (
                 <div className="pt-1 space-y-1.5 text-xs">
-                  <p className="font-semibold text-muted-foreground">Progres Penerimaan per Vendor Penjahitan:</p>
+                  <p className="font-semibold text-muted-foreground">
+                    Progres Penerimaan per Vendor Penjahitan:
+                  </p>
                   <div className="border border-border rounded-xl overflow-x-auto">
                     <table className="w-full text-xs">
                       <thead className="bg-muted/40 border-b border-border whitespace-nowrap">
@@ -1633,16 +1772,13 @@ export function ProductionOrderWorkflowModal({
                           <th className="text-right px-3 py-2">Alokasi</th>
                           <th className="text-right px-3 py-2">Good</th>
                           <th className="text-right px-3 py-2">Defect</th>
-                          <th className="text-right px-3 py-2">Total</th>
                           <th className="text-right px-3 py-2">Sisa</th>
                           <th className="text-left px-3 py-2">Status</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/60">
                         {sewingAllocations.map((al) => {
-                          const item = order.production_order_items.find(
-                            (x) => x.id === al.production_order_item_id
-                          );
+                          const item = items.find((x) => x.id === al.production_order_item_id);
                           const tot = al.good_received_qty + al.defect_qty + al.shortage_qty;
                           const rem = Math.max(0, al.allocated_qty - tot);
                           const done = rem === 0 && al.allocated_qty > 0;
@@ -1656,11 +1792,12 @@ export function ProductionOrderWorkflowModal({
                               <td className="px-3 py-2 text-right tabular-nums text-emerald-600 font-semibold">
                                 {al.good_received_qty}
                               </td>
-                              <td className="px-3 py-2 text-right tabular-nums text-rose-600">{al.defect_qty}</td>
-                              <td className="px-3 py-2 text-right tabular-nums font-medium">
-                                {tot}/{al.allocated_qty}
+                              <td className="px-3 py-2 text-right tabular-nums text-rose-600">
+                                {al.defect_qty}
                               </td>
-                              <td className="px-3 py-2 text-right tabular-nums text-amber-600 font-semibold">{rem}</td>
+                              <td className="px-3 py-2 text-right tabular-nums text-amber-600 font-semibold">
+                                {rem}
+                              </td>
                               <td className="px-3 py-2">
                                 <Badge variant={done ? "default" : "secondary"}>
                                   {done ? "Completed" : tot > 0 ? "Partial" : "Sewing"}
@@ -1677,7 +1814,9 @@ export function ProductionOrderWorkflowModal({
 
               {receivings.length > 0 && (
                 <div className="pt-2 space-y-1.5 text-xs">
-                  <p className="font-semibold text-muted-foreground">Riwayat Dokumen Penerimaan ({receivings.length}):</p>
+                  <p className="font-semibold text-muted-foreground">
+                    Riwayat Dokumen Penerimaan ({receivings.length}):
+                  </p>
                   <div className="border border-border rounded-xl overflow-x-auto">
                     <table className="w-full text-xs">
                       <thead className="bg-muted/40 border-b border-border whitespace-nowrap">
@@ -1691,10 +1830,16 @@ export function ProductionOrderWorkflowModal({
                       <tbody className="divide-y divide-border/60">
                         {receivings.map((r) => (
                           <tr key={r.id}>
-                            <td className="px-3 py-2 font-mono font-semibold whitespace-nowrap">{r.receiving_no}</td>
-                            <td className="px-3 py-2 whitespace-nowrap">{formatDate(r.receiving_date)}</td>
+                            <td className="px-3 py-2 font-mono font-semibold whitespace-nowrap">
+                              {r.receiving_no}
+                            </td>
+                            <td className="px-3 py-2 whitespace-nowrap">
+                              {formatDate(r.receiving_date)}
+                            </td>
                             <td className="px-3 py-2 whitespace-nowrap">{r.pic_receiver || "-"}</td>
-                            <td className="px-3 py-2 text-muted-foreground">{r.inspection_notes || "-"}</td>
+                            <td className="px-3 py-2 text-muted-foreground">
+                              {r.inspection_notes || "-"}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -1709,11 +1854,9 @@ export function ProductionOrderWorkflowModal({
           {tab === "surat-jalan" && (
             <div className="space-y-4">
               {allSjVerified && (
-                <div className="p-3 rounded-xl border border-emerald-500/50 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200 text-xs flex items-center justify-between">
-                  <span className="font-semibold flex items-center gap-1.5">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                    Semua dokumen Surat Jalan ({deliveryOrders.length}) untuk PO ini telah terverifikasi.
-                  </span>
+                <div className="p-3 rounded-xl border border-emerald-500/50 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200 text-xs flex items-center gap-1.5 font-semibold">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                  Semua dokumen Surat Jalan ({deliveryOrders.length}) untuk PO ini telah terverifikasi.
                 </div>
               )}
 
@@ -1722,7 +1865,7 @@ export function ProductionOrderWorkflowModal({
                   <h3 className="font-semibold text-sm">Dokumen Surat Jalan ({deliveryOrders.length})</h3>
                   {deliveryOrders.length === 0 ? (
                     <p className="text-xs text-muted-foreground">
-                      Belum ada Surat Jalan untuk PO ini. Buat melalui tombol Surat Jalan di tab Pemotongan atau Penjahitan.
+                      Belum ada Surat Jalan untuk PO ini.
                     </p>
                   ) : (
                     deliveryOrders.map((doc) => (
@@ -1742,7 +1885,7 @@ export function ProductionOrderWorkflowModal({
                               className={
                                 doc.verification_status === "VERIFIED"
                                   ? "bg-emerald-600 text-white"
-                                  : "bg-amber-400/20 text-amber-800"
+                                  : "bg-amber-400/20 text-amber-800 dark:text-amber-300"
                               }
                             >
                               {doc.verification_status ?? doc.status}
@@ -1799,6 +1942,6 @@ export function ProductionOrderWorkflowModal({
         description={confirmDialogMeta.desc}
         confirmLabel={confirmDialogMeta.label}
       />
-    </div>
+    </MotionModal>
   );
 }

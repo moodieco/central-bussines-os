@@ -129,6 +129,7 @@ export async function POST(request: Request) {
       name,
       category: category || null,
       description: description || null,
+      organization_id: profile.organization_id ?? null,
       created_by: profile.id,
     })
     .select()
@@ -158,6 +159,7 @@ export async function POST(request: Request) {
     .select();
 
   if (varError || !insertedVariants) {
+    await supabase.from("products").delete().eq("id", product.id);
     return NextResponse.json(
       { error: varError?.message ?? "Gagal membuat varian SKU" },
       { status: 400 }
@@ -170,7 +172,29 @@ export async function POST(request: Request) {
     finishing_qty: 0,
   }));
 
-  await supabase.from("inventory_balances").insert(balanceRows);
+  const { error: balError } = await supabase
+    .from("inventory_balances")
+    .insert(balanceRows);
+  if (balError) {
+    const insertedIds = (insertedVariants as Array<{ id: string }>).map((v) => v.id);
+    await supabase.from("product_variants").delete().in("id", insertedIds);
+    await supabase.from("products").delete().eq("id", product.id);
+    return NextResponse.json({ error: balError.message }, { status: 400 });
+  }
+
+  await recordAuditLog({
+    userId: profile.id,
+    appKey: "production",
+    organizationId: profile.organization_id ?? null,
+    action: "PRODUCT_CREATED",
+    entityType: "products",
+    entityId: product.id,
+    metadata: {
+      product_code: product.product_code,
+      name: product.name,
+      variant_count: insertedVariants.length,
+    },
+  });
 
   return NextResponse.json(
     { product, variants: insertedVariants },
@@ -231,7 +255,8 @@ export async function PATCH(request: Request) {
 
   await recordAuditLog({
     userId: auth.profile.id,
-    appKey: "warehouse",
+    appKey: "production",
+    organizationId: auth.profile.organization_id ?? null,
     action: isArchiving ? "PRODUCT_ARCHIVED" : "PRODUCT_RESTORED",
     entityType: "products",
     entityId: id,
@@ -277,23 +302,28 @@ export async function DELETE(request: Request) {
   const variantIds = (product.product_variants ?? []).map((v: { id: string }) => v.id);
 
   if (variantIds.length > 0) {
-    const [movRes, batchRes, hppRes, salesRes] = await Promise.all([
+    const refChecks = await Promise.all([
       admin.from("stock_movements").select("id", { count: "exact", head: true }).in("variant_id", variantIds),
       admin.from("inventory_batches").select("id", { count: "exact", head: true }).in("variant_id", variantIds),
       admin.from("hpp_versions").select("id", { count: "exact", head: true }).in("variant_id", variantIds),
       admin.from("sales_order_items").select("id", { count: "exact", head: true }).in("variant_id", variantIds),
+      admin.from("production_order_items").select("id", { count: "exact", head: true }).in("variant_id", variantIds),
+      admin.from("production_receiving_items").select("id", { count: "exact", head: true }).in("variant_id", variantIds),
+      admin.from("stock_in_items").select("id", { count: "exact", head: true }).in("variant_id", variantIds),
+      admin.from("stock_adjustments").select("id", { count: "exact", head: true }).in("variant_id", variantIds),
+      admin.from("marketing_requests").select("id", { count: "exact", head: true }).in("variant_id", variantIds),
+      admin.from("outbound_scan_events").select("id", { count: "exact", head: true }).in("variant_id", variantIds),
+      admin.from("finishing_batches").select("id", { count: "exact", head: true }).in("variant_id", variantIds),
+      admin.from("inventory_cogs_issues").select("id", { count: "exact", head: true }).in("variant_id", variantIds),
     ]);
 
-    const movCount = movRes.count ?? 0;
-    const batchCount = batchRes.count ?? 0;
-    const hppCount = hppRes.count ?? 0;
-    const salesCount = salesRes.error ? 0 : (salesRes.count ?? 0);
+    const hasHistory = refChecks.some((r) => !r.error && (r.count ?? 0) > 0);
 
-    if (movCount > 0 || batchCount > 0 || hppCount > 0 || salesCount > 0) {
+    if (hasHistory) {
       return NextResponse.json(
         {
           error:
-            "Produk tidak dapat dihapus permanen karena memiliki riwayat transaksi stok, batch valuasi, HPP, atau penjualan yang wajib dipertahankan. Biarkan di arsip atau pulihkan jika dibutuhkan.",
+            "Produk tidak dapat dihapus permanen karena memiliki riwayat order produksi, penerimaan, transaksi stok, batch valuasi, HPP, atau penjualan yang wajib dipertahankan. Biarkan di arsip atau pulihkan jika dibutuhkan.",
         },
         { status: 409 }
       );
@@ -310,7 +340,8 @@ export async function DELETE(request: Request) {
 
   await recordAuditLog({
     userId: auth.profile.id,
-    appKey: "warehouse",
+    appKey: "production",
+    organizationId: auth.profile.organization_id ?? null,
     action: "PRODUCT_PERMANENTLY_DELETED",
     entityType: "products",
     entityId: id,

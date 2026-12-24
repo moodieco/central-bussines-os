@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Sparkles } from "lucide-react";
+import { Plus } from "lucide-react";
 
 const LETTER_SIZES = ["XS", "S", "M", "L", "XL", "XXL", "3XL"] as const;
 const NUMERIC_SIZES = [
@@ -47,7 +47,7 @@ export function BulkSizePicker({
   onAddVariants,
 }: BulkSizePickerProps) {
   const [color, setColor] = useState("");
-  const [minThreshold, setMinThreshold] = useState(10);
+  const [minThreshold, setMinThreshold] = useState("");
   const [selectedSizes, setSelectedSizes] = useState<string[]>([]);
   const [sizeMode, setSizeMode] = useState<"letter" | "number">("letter");
   const [customSize, setCustomSize] = useState("");
@@ -106,26 +106,22 @@ export function BulkSizePicker({
   }
 
   return (
-    <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 p-3.5 space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
-          <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-          <span>Tambah Cepat per Warna &amp; Multi-Size</span>
-        </div>
-        {selectedSizes.length > 0 && (
+    <div className="rounded-xl border border-border bg-muted/30 p-3.5 space-y-3">
+      {selectedSizes.length > 0 && (
+        <div className="flex items-center justify-end">
           <button
             type="button"
             onClick={() => setSelectedSizes([])}
-            className="text-[11px] font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+            className="text-[11px] font-medium text-muted-foreground hover:text-foreground"
           >
             Reset pilihan ({selectedSizes.length})
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         <div className="sm:col-span-2">
-          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+          <label className="block text-[11px] font-medium text-foreground mb-1">
             Warna
           </label>
           <input
@@ -133,19 +129,20 @@ export function BulkSizePicker({
             placeholder="Contoh: Blue, Black, Navy..."
             value={color}
             onChange={(e) => setColor(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+            className="w-full h-9 rounded-lg border border-input bg-background px-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
           />
         </div>
         <div>
-          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+          <label className="block text-[11px] font-medium text-foreground mb-1">
             Min. Stok Alert
           </label>
           <input
             type="number"
             min={0}
+            placeholder="Contoh: 10"
             value={minThreshold}
-            onChange={(e) => setMinThreshold(Number(e.target.value))}
-            className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+            onChange={(e) => setMinThreshold(e.target.value)}
+            className="w-full h-9 rounded-lg border border-input bg-background px-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring tabular-nums"
           />
         </div>
       </div>
@@ -261,7 +258,7 @@ export function BulkSizePicker({
           type="button"
           onClick={handleGenerate}
           disabled={!color.trim() || selectedSizes.length === 0}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-indigo-600 text-white text-xs font-medium hover:bg-slate-800 dark:hover:bg-indigo-500 disabled:opacity-40 transition-colors"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-medium hover:opacity-90 disabled:opacity-40 transition-opacity"
         >
           <Plus className="h-3.5 w-3.5" />
           Tambahkan ({selectedSizes.length})

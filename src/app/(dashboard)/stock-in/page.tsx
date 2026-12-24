@@ -59,6 +59,7 @@ export default async function StockInPage() {
     `
       )
       .in("status", [
+        "CUTTING_COMPLETED",
         "CMT_PENDING_VERIFY",
         "SENT_TO_VENDOR",
         "IN_PRODUCTION",

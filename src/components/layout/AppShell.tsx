@@ -279,7 +279,7 @@ export function AppShell({
         exact: item.href === "/",
       }))
     );
-    groups = ["General", "Products", "Operations", "Management"];
+    groups = ["General", "Operations", "Management"];
   }
 
   // Keyboard shortcuts: Cmd/Ctrl+K for command menu, Cmd/Ctrl+B for sidebar collapse
@@ -429,7 +429,8 @@ export function AppShell({
                     const isInvParent =
                       item.href === "/inventory" && pathname.startsWith("/inventory/adjustments");
                     const isProdParent =
-                      item.href === "/products" && pathname.startsWith("/products/qr-labels");
+                      item.href === "/production/products" &&
+                      pathname.startsWith("/production/products/qr-labels");
                     const isParentOnly = isInvParent || isProdParent;
                     const active = item.exact
                       ? pathname === item.href

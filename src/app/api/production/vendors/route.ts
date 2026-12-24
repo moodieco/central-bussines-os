@@ -32,7 +32,7 @@ export async function GET() {
   if (!orgId) return NextResponse.json({ vendors: [] });
 
   const admin = createAdminClient();
-  const [vendorsRes, ordersRes, dispatchesRes, receivingsRes] = await Promise.all([
+  const [vendorsRes, ordersRes, dispatchesRes, receivingsRes, allocsRes] = await Promise.all([
     admin
       .from("production_vendors")
       .select("*")
@@ -40,7 +40,7 @@ export async function GET() {
       .order("created_at", { ascending: false }),
     admin
       .from("production_orders")
-      .select("id, vendor_id, po_number, target_qty, in_production_qty, completed_sewing_qty, good_received_qty, defect_qty, shortage_qty, status, created_at, updated_at")
+      .select("id, vendor_id, cutter_vendor_id, po_number, target_qty, cut_completed_qty, cmt_dispatched_qty, in_production_qty, completed_sewing_qty, good_received_qty, defect_qty, shortage_qty, status, created_at, updated_at")
       .eq("organization_id", orgId),
     admin
       .from("production_dispatches")
@@ -54,6 +54,10 @@ export async function GET() {
       .eq("organization_id", orgId)
       .order("receiving_date", { ascending: false })
       .limit(200),
+    admin
+      .from("production_sewing_allocations")
+      .select("production_order_id, vendor_id, allocated_qty, good_received_qty, defect_qty, shortage_qty")
+      .eq("organization_id", orgId),
   ]);
 
   if (vendorsRes.error) {
@@ -63,33 +67,66 @@ export async function GET() {
   const orders = ordersRes.data ?? [];
   const dispatches = dispatchesRes.data ?? [];
   const receivings = receivingsRes.data ?? [];
+  const allocs = allocsRes.error ? [] : (allocsRes.data ?? []);
 
   const enriched = (vendorsRes.data ?? []).map((v) => {
-    const vOrders = orders.filter((o) => o.vendor_id === v.id && o.status !== "CANCELLED");
-    const totalJobs = vOrders.length;
-    const inProgressUnits = vOrders.reduce((s, o) => s + Number(o.in_production_qty || 0), 0);
-    const completedUnits = vOrders.reduce((s, o) => s + Number(o.completed_sewing_qty || 0), 0);
-    const unreturnedUnits = vOrders.reduce(
-      (s, o) =>
-        s +
-        Math.max(
-          0,
-          Number(o.target_qty || 0) -
-            Number(o.good_received_qty || 0) -
-            Number(o.defect_qty || 0) -
-            Number(o.shortage_qty || 0)
-        ),
-      0
-    );
+    const vCategory =
+      (v as Record<string, unknown>).vendor_category ??
+      ((v.work_type ?? "").toLowerCase().includes("potong")
+        ? "cutter"
+        : (v.work_type ?? "").toLowerCase().includes("kain") || (v.work_type ?? "").toLowerCase().includes("fabric")
+        ? "fabric"
+        : "production");
+
+    const vAllocs = allocs.filter((a) => a.vendor_id === v.id);
+    const allocPoIds = new Set(vAllocs.map((a) => a.production_order_id));
+
+    let totalJobs = 0;
+    let inProgressUnits = 0;
+    let completedUnits = 0;
+    let unreturnedUnits = 0;
+
+    if (vCategory === "cutter") {
+      const cOrders = orders.filter((o) => o.cutter_vendor_id === v.id && o.status !== "CANCELLED");
+      totalJobs = cOrders.length;
+      completedUnits = cOrders.reduce((s, o) => s + Number(o.cut_completed_qty || 0), 0);
+      inProgressUnits = cOrders.filter((o) => Number(o.cut_completed_qty || 0) === 0).length;
+      unreturnedUnits = 0;
+    } else if (vAllocs.length > 0) {
+      totalJobs = allocPoIds.size;
+      for (const al of vAllocs) {
+        const allocated = Number(al.allocated_qty || 0);
+        const rec =
+          Number(al.good_received_qty || 0) +
+          Number(al.defect_qty || 0) +
+          Number(al.shortage_qty || 0);
+        completedUnits += Number(al.good_received_qty || 0);
+        const rem = Math.max(0, allocated - rec);
+        inProgressUnits += rem;
+        unreturnedUnits += rem;
+      }
+    } else {
+      const vOrders = orders.filter((o) => o.vendor_id === v.id && o.status !== "CANCELLED");
+      totalJobs = vOrders.length;
+      inProgressUnits = vOrders.reduce((s, o) => s + Number(o.in_production_qty || 0), 0);
+      completedUnits = vOrders.reduce((s, o) => s + Number(o.good_received_qty || 0), 0);
+      unreturnedUnits = vOrders.reduce(
+        (s, o) =>
+          s +
+          Math.max(
+            0,
+            Number(o.target_qty || 0) -
+              Number(o.good_received_qty || 0) -
+              Number(o.defect_qty || 0) -
+              Number(o.shortage_qty || 0)
+          ),
+        0
+      );
+    }
+
     return {
       ...v,
-      vendor_category:
-        (v as Record<string, unknown>).vendor_category ??
-        ((v.work_type ?? "").toLowerCase().includes("potong")
-          ? "cutter"
-          : (v.work_type ?? "").toLowerCase().includes("kain") || (v.work_type ?? "").toLowerCase().includes("fabric")
-          ? "fabric"
-          : "production"),
+      vendor_category: vCategory,
       metrics: {
         totalJobs,
         inProgressUnits,

@@ -21,6 +21,7 @@ import { PageHeader } from "@/components/kit/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { MotionModal } from "@/components/motion/MotionPrimitives";
 
 interface VariantRow {
   id: string;
@@ -162,10 +163,23 @@ export function ProductsManager({
   }
 
   // Create Product Form state
-  const [productCode, setProductCode] = useState("");
   const [productName, setProductName] = useState("");
   const [category, setCategory] = useState("");
-  const [variants, setVariants] = useState<VariantDraft[]>([]);
+  const [colors, setColors] = useState<string[]>([""]);
+  const [minThreshold, setMinThreshold] = useState("");
+  const [selectedSizes, setSelectedSizes] = useState<string[]>([]);
+  const [sizeMode, setSizeMode] = useState<"letter" | "number">("letter");
+  const [customSize, setCustomSize] = useState("");
+  const colorInputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const pendingColorFocusIdx = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (pendingColorFocusIdx.current !== null) {
+      const target = colorInputRefs.current[pendingColorFocusIdx.current];
+      pendingColorFocusIdx.current = null;
+      if (target) target.focus();
+    }
+  }, [colors.length]);
 
   // Add Variants to existing product state (supports bulk!)
   const [addVariantsList, setAddVariantsList] = useState<VariantDraft[]>([]);
@@ -185,24 +199,54 @@ export function ProductsManager({
     }
   }
 
+  function toggleCreateSize(size: string) {
+    setSelectedSizes((prev) =>
+      prev.includes(size) ? prev.filter((s) => s !== size) : [...prev, size]
+    );
+  }
+
+  function handleAddCreateCustomSize() {
+    const cleaned = customSize.trim().toUpperCase();
+    if (!cleaned) return;
+    if (!selectedSizes.includes(cleaned)) {
+      setSelectedSizes((prev) => [...prev, cleaned]);
+    }
+    setCustomSize("");
+  }
+
   async function handleCreateProduct(e: React.FormEvent) {
     e.preventDefault();
-    if (variants.length === 0) {
-      setError("Tambahkan minimal 1 varian SKU terlebih dahulu.");
+    const cleanColors = Array.from(
+      new Set(colors.map((c) => c.trim()).filter(Boolean))
+    );
+    if (cleanColors.length === 0) {
+      setError("Isi minimal 1 warna terlebih dahulu.");
+      return;
+    }
+    if (selectedSizes.length === 0) {
+      setError("Pilih minimal 1 ukuran (size) terlebih dahulu.");
       return;
     }
     setError(null);
     setSaving(true);
+
+    const generatedVariants = cleanColors.flatMap((clr) =>
+      selectedSizes.map((sz) => ({
+        sku: "",
+        color: clr,
+        size: sz,
+        min_stock_threshold: Math.max(0, Number(minThreshold) || 0),
+      }))
+    );
 
     try {
       const res = await fetch("/api/products", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          product_code: productCode,
           name: productName,
           category: category || null,
-          variants,
+          variants: generatedVariants,
         }),
       });
       const json = await res.json();
@@ -211,10 +255,12 @@ export function ProductsManager({
         return;
       }
       setShowCreateModal(false);
-      setProductCode("");
       setProductName("");
       setCategory("");
-      setVariants([]);
+      setColors([""]);
+      setMinThreshold("");
+      setSelectedSizes([]);
+      setCustomSize("");
       await refreshProducts();
     } finally {
       setSaving(false);
@@ -324,7 +370,7 @@ export function ProductsManager({
               </div>
             )}
             <Link
-              href="/products/archived"
+              href="/production/products/archived"
               className={buttonVariants({ variant: "outline", size: "sm" })}
             >
               <Archive className="h-3.5 w-3.5" />
@@ -338,7 +384,7 @@ export function ProductsManager({
               }}
             >
               <Plus className="h-4 w-4" />
-              Tambah Produk &amp; SKU
+              Tambah Produk
             </Button>
           </>
         }
@@ -348,7 +394,7 @@ export function ProductsManager({
         <Card className="p-10 text-center">
           <p className="text-sm text-muted-foreground">
             Belum ada produk aktif. Klik{" "}
-            <strong>Tambah Produk &amp; SKU</strong> untuk memulai.
+            <strong>Tambah Produk</strong> untuk memulai.
           </p>
         </Card>
       ) : (
@@ -520,7 +566,7 @@ export function ProductsManager({
                             Edit
                           </button>
                           <Link
-                            href={`/products/qr-labels?sku=${encodeURIComponent(
+                            href={`/production/products/qr-labels?sku=${encodeURIComponent(
                               v.sku
                             )}`}
                             className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 hover:text-slate-900 px-2 py-1 rounded border border-slate-200"
@@ -547,43 +593,41 @@ export function ProductsManager({
         </div>
       )}
 
-      {/* Modal: Create Product + Variants */}
-      {showCreateModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-xl">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold text-slate-900">
-                Tambah Produk &amp; Varian SKU
-              </h3>
+      {/* Modal: Create Product */}
+      <MotionModal
+        open={showCreateModal}
+        onClose={() => setShowCreateModal(false)}
+        maxWidthClass="max-w-2xl"
+      >
+        <div className="p-6 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-4 pb-3 border-b border-border">
+              <div>
+                <h3 className="text-lg font-heading font-semibold text-foreground">
+                  Tambah Produk
+                </h3>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Buat 1 produk baru dan tambahkan varian warna beserta ukurannya.
+                </p>
+              </div>
               <button
+                type="button"
                 onClick={() => setShowCreateModal(false)}
-                className="p-1 text-slate-400 hover:text-slate-700"
+                className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
               >
-                <X className="h-5 w-5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
 
             {error && (
-              <div className="mb-4 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
+              <div className="mb-4 rounded-xl bg-destructive/10 border border-destructive/30 px-3.5 py-2.5 text-xs text-destructive">
                 {error}
               </div>
             )}
 
             <form onSubmit={handleCreateProduct} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Kode Produk (Otomatis)
-                  </label>
-                  <input
-                    placeholder="Otomatis PRD-..."
-                    value={productCode}
-                    onChange={(e) => setProductCode(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-slate-50"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-foreground mb-1">
                     Nama Produk
                   </label>
                   <input
@@ -591,161 +635,224 @@ export function ProductsManager({
                     placeholder="T-Shirt Basic"
                     value={productName}
                     onChange={(e) => setProductName(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-foreground mb-1">
+                    Kategori (opsional)
+                  </label>
+                  <input
+                    placeholder="Apparel / Atasan"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Kategori (opsional)
-                </label>
-                <input
-                  placeholder="Apparel / Atasan"
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-
-              <BulkSizePicker
-                productCode={productCode || productName}
-                existingVariants={variants}
-                onAddVariants={(items: GeneratedVariantDraft[]) =>
-                  setVariants((prev) => [...prev, ...items])
-                }
-              />
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-slate-700 uppercase">
-                    Daftar Varian / SKU ({variants.length})
+              <div className="rounded-xl border border-border bg-muted/30 p-3.5 space-y-3">
+                <div className="space-y-2">
+                  <label className="block text-xs font-medium text-foreground">
+                    Warna
                   </label>
-                  <button
+                  {colors.map((clr, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        ref={(el) => {
+                          colorInputRefs.current[idx] = el;
+                        }}
+                        required={idx === 0}
+                        placeholder={`Warna ${idx + 1} (contoh: Hitam, Navy, Putih)`}
+                        value={clr}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setColors((prev) =>
+                            prev.map((c, i) => (i === idx ? val : c))
+                          );
+                        }}
+                        className="flex-1 h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                      />
+                      {colors.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setColors((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="h-9 w-9 rounded-lg border border-input bg-background text-muted-foreground hover:text-destructive flex items-center justify-center shrink-0"
+                          aria-label="Hapus warna"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  <Button
                     type="button"
-                    onClick={() =>
-                      setVariants([
-                        ...variants,
-                        { sku: "", color: "", size: "", min_stock_threshold: 10 },
-                      ])
-                    }
-                    className="text-xs font-medium text-slate-700 hover:text-slate-900"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      pendingColorFocusIdx.current = colors.length;
+                      setColors((prev) => [...prev, ""]);
+                    }}
                   >
-                    + Baris Manual
-                  </button>
+                    <Plus className="h-3.5 w-3.5" />
+                    Tambah Warna
+                  </Button>
                 </div>
 
-                {variants.length === 0 ? (
-                  <p className="text-xs text-slate-500 bg-slate-50 border border-dashed border-slate-200 rounded-lg p-3 text-center">
-                    Belum ada varian. Gunakan{" "}
-                    <strong>Tambah Cepat per Warna &amp; Multi-Size</strong> di
-                    atas atau klik <strong>+ Baris Manual</strong>.
-                  </p>
-                ) : (
-                  variants.map((v, idx) => (
-                    <div
-                      key={idx}
-                      className="grid grid-cols-12 gap-2 items-center bg-slate-50 p-2 rounded-lg"
-                    >
-                      <input
-                        required
-                        placeholder="SKU (TS-BLK-L)"
-                        value={v.sku}
-                        onChange={(e) => {
-                          const sku = e.target.value;
-                          setVariants((prev) => prev.map((row, i) => (i === idx ? { ...row, sku } : row)));
-                        }}
-                        className="col-span-4 rounded border border-slate-300 px-2 py-1.5 text-xs font-mono"
-                      />
-                      <input
-                        required
-                        placeholder="Warna"
-                        value={v.color}
-                        onChange={(e) => {
-                          const color = e.target.value;
-                          setVariants((prev) => prev.map((row, i) => (i === idx ? { ...row, color } : row)));
-                        }}
-                        className="col-span-3 rounded border border-slate-300 px-2 py-1.5 text-xs"
-                      />
-                      <input
-                        required
-                        placeholder="Size"
-                        value={v.size}
-                        onChange={(e) => {
-                          const size = e.target.value;
-                          setVariants((prev) => prev.map((row, i) => (i === idx ? { ...row, size } : row)));
-                        }}
-                        className="col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs"
-                      />
-                      <input
-                        type="number"
-                        min={0}
-                        placeholder="Min"
-                        value={v.min_stock_threshold}
-                        onChange={(e) => {
-                          const min_stock_threshold = Number(e.target.value);
-                          setVariants((prev) => prev.map((row, i) => (i === idx ? { ...row, min_stock_threshold } : row)));
-                        }}
-                        className="col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs"
-                      />
+                <div>
+                  <label className="block text-xs font-medium text-foreground mb-1">
+                    Minimal Stock
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="Contoh: 10"
+                    value={minThreshold}
+                    onChange={(e) => setMinThreshold(e.target.value)}
+                    className="w-full sm:w-40 h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring tabular-nums"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-foreground">
+                      Pilih Ukuran (Multi-Size)
+                    </span>
+                    <div className="inline-flex rounded-lg border border-border bg-background p-0.5 text-[11px]">
                       <button
                         type="button"
-                        onClick={() =>
-                          setVariants(variants.filter((_, i) => i !== idx))
-                        }
-                        className="col-span-1 text-red-500 hover:text-red-700 flex justify-center"
+                        onClick={() => setSizeMode("letter")}
+                        className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
+                          sizeMode === "letter"
+                            ? "bg-primary text-primary-foreground"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
                       >
-                        <Trash2 className="h-4 w-4" />
+                        Huruf (XS–3XL)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSizeMode("number")}
+                        className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
+                          sizeMode === "number"
+                            ? "bg-primary text-primary-foreground"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        Angka (27–44)
                       </button>
                     </div>
-                  ))
-                )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {(sizeMode === "letter"
+                      ? ["XS", "S", "M", "L", "XL", "XXL", "3XL"]
+                      : ["27", "28", "29", "30", "31", "32", "33", "34", "36", "38", "40", "42", "44"]
+                    ).map((sz) => {
+                      const active = selectedSizes.includes(sz);
+                      return (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() => toggleCreateSize(sz)}
+                          className={`px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors ${
+                            active
+                              ? "bg-primary text-primary-foreground border-primary"
+                              : "bg-background text-foreground border-input hover:bg-muted"
+                          }`}
+                        >
+                          {sz}
+                        </button>
+                      );
+                    })}
+                    {selectedSizes
+                      .filter(
+                        (s) =>
+                          !["XS", "S", "M", "L", "XL", "XXL", "3XL", "27", "28", "29", "30", "31", "32", "33", "34", "36", "38", "40", "42", "44"].includes(s)
+                      )
+                      .map((sz) => (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() => toggleCreateSize(sz)}
+                          className="px-2.5 py-1 rounded-lg border text-xs font-medium bg-primary text-primary-foreground border-primary"
+                        >
+                          {sz} ×
+                        </button>
+                      ))}
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <input
+                      placeholder="Ukuran custom (misal: ALL SIZE)"
+                      value={customSize}
+                      onChange={(e) => setCustomSize(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleAddCreateCustomSize();
+                        }
+                      }}
+                      className="flex-1 h-8 rounded-lg border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleAddCreateCustomSize}
+                    >
+                      + Size
+                    </Button>
+                  </div>
+                </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-2">
-                <button
+              <div className="flex justify-end gap-2 pt-3 border-t border-border">
+                <Button
                   type="button"
+                  variant="outline"
                   onClick={() => setShowCreateModal(false)}
-                  className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700"
                 >
                   Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 disabled:opacity-50"
-                >
+                </Button>
+                <Button type="submit" disabled={saving}>
                   {saving ? "Menyimpan..." : "Simpan Produk"}
-                </button>
+                </Button>
               </div>
             </form>
-          </div>
         </div>
-      )}
+      </MotionModal>
 
       {/* Modal: Add Variants to Existing Product (Bulk Color + Sizes) */}
-      {addSkuForProduct && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-xl">
-            <div className="flex items-center justify-between mb-4">
+      <MotionModal
+        open={Boolean(addSkuForProduct)}
+        onClose={() => setAddSkuForProduct(null)}
+        maxWidthClass="max-w-2xl"
+      >
+        {addSkuForProduct && (
+          <div className="p-6 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-4 pb-3 border-b border-border">
               <div>
-                <h3 className="text-base font-semibold text-slate-900">
+                <h3 className="text-base font-heading font-semibold text-foreground">
                   Tambah Varian SKU — {addSkuForProduct.name}
                 </h3>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-muted-foreground">
                   Kode produk: <span className="font-mono">{addSkuForProduct.product_code}</span>
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => setAddSkuForProduct(null)}
-                className="p-1 text-slate-400 hover:text-slate-700"
+                className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
               >
-                <X className="h-5 w-5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
 
             {error && (
-              <div className="mb-3 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
+              <div className="mb-3 rounded-xl bg-destructive/10 border border-destructive/30 px-3.5 py-2.5 text-xs text-destructive">
                 {error}
               </div>
             )}
@@ -769,7 +876,7 @@ export function ProductsManager({
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-slate-700 uppercase">
+                  <label className="text-xs font-semibold text-foreground uppercase">
                     Varian yang Akan Ditambahkan ({addVariantsList.length})
                   </label>
                   <button
@@ -777,24 +884,24 @@ export function ProductsManager({
                     onClick={() =>
                       setAddVariantsList([
                         ...addVariantsList,
-                        { sku: "", color: "", size: "", min_stock_threshold: 10 },
+                        { sku: "", color: "", size: "", min_stock_threshold: 0 },
                       ])
                     }
-                    className="text-xs font-medium text-slate-700 hover:text-slate-900"
+                    className="text-xs font-medium text-primary hover:underline"
                   >
                     + Baris Manual
                   </button>
                 </div>
 
                 {addVariantsList.length === 0 ? (
-                  <p className="text-xs text-slate-500 bg-slate-50 border border-dashed border-slate-200 rounded-lg p-3 text-center">
+                  <p className="text-xs text-muted-foreground bg-muted/30 border border-dashed border-border rounded-lg p-3 text-center">
                     Pilih warna dan size di atas untuk menambahkan beberapa SKU sekaligus.
                   </p>
                 ) : (
                   addVariantsList.map((v, idx) => (
                     <div
                       key={idx}
-                      className="grid grid-cols-12 gap-2 items-center bg-slate-50 p-2 rounded-lg"
+                      className="grid grid-cols-12 gap-2 items-center bg-muted/40 border border-border/60 p-2 rounded-lg"
                     >
                       <input
                         required
@@ -804,7 +911,7 @@ export function ProductsManager({
                           const sku = e.target.value;
                           setAddVariantsList((prev) => prev.map((row, i) => (i === idx ? { ...row, sku } : row)));
                         }}
-                        className="col-span-4 rounded border border-slate-300 px-2 py-1.5 text-xs font-mono"
+                        className="col-span-4 h-8 rounded-md border border-input bg-background px-2 text-xs font-mono text-foreground"
                       />
                       <input
                         required
@@ -814,7 +921,7 @@ export function ProductsManager({
                           const color = e.target.value;
                           setAddVariantsList((prev) => prev.map((row, i) => (i === idx ? { ...row, color } : row)));
                         }}
-                        className="col-span-3 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                        className="col-span-3 h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
                       />
                       <input
                         required
@@ -824,25 +931,25 @@ export function ProductsManager({
                           const size = e.target.value;
                           setAddVariantsList((prev) => prev.map((row, i) => (i === idx ? { ...row, size } : row)));
                         }}
-                        className="col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                        className="col-span-2 h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
                       />
                       <input
                         type="number"
                         min={0}
                         placeholder="Min"
-                        value={v.min_stock_threshold}
+                        value={v.min_stock_threshold === 0 ? "" : v.min_stock_threshold}
                         onChange={(e) => {
-                          const min_stock_threshold = Number(e.target.value);
+                          const min_stock_threshold = e.target.value === "" ? 0 : Number(e.target.value);
                           setAddVariantsList((prev) => prev.map((row, i) => (i === idx ? { ...row, min_stock_threshold } : row)));
                         }}
-                        className="col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                        className="col-span-2 h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground tabular-nums"
                       />
                       <button
                         type="button"
                         onClick={() =>
                           setAddVariantsList(addVariantsList.filter((_, i) => i !== idx))
                         }
-                        className="col-span-1 text-red-500 hover:text-red-700 flex justify-center"
+                        className="col-span-1 text-destructive hover:opacity-80 flex justify-center"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -851,94 +958,98 @@ export function ProductsManager({
                 )}
               </div>
 
-              <div className="flex justify-end gap-2 pt-2">
-                <button
+              <div className="flex justify-end gap-2 pt-3 border-t border-border">
+                <Button
                   type="button"
+                  variant="outline"
                   onClick={() => setAddSkuForProduct(null)}
-                  className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700"
                 >
                   Batal
-                </button>
-                <button
+                </Button>
+                <Button
                   type="submit"
                   disabled={saving || addVariantsList.length === 0}
-                  className="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 disabled:opacity-50"
                 >
                   {saving
                     ? "Menyimpan..."
                     : `Simpan ${addVariantsList.length} SKU`}
-                </button>
+                </Button>
               </div>
             </form>
           </div>
-        </div>
-      )}
+        )}
+      </MotionModal>
 
       {/* Modal: Edit Variant SKU */}
-      {editingVariant && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl">
-            <div className="flex items-center justify-between mb-4">
+      <MotionModal
+        open={Boolean(editingVariant)}
+        onClose={() => setEditingVariant(null)}
+        maxWidthClass="max-w-md"
+      >
+        {editingVariant && (
+          <div className="p-6">
+            <div className="flex items-center justify-between mb-4 pb-3 border-b border-border">
               <div>
-                <h3 className="text-base font-semibold text-slate-900">
+                <h3 className="text-base font-heading font-semibold text-foreground">
                   Edit Varian SKU
                 </h3>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-muted-foreground">
                   {editingVariant.productName}
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => setEditingVariant(null)}
-                className="p-1 text-slate-400 hover:text-slate-700"
+                className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
               >
-                <X className="h-5 w-5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
 
             {error && (
-              <div className="mb-3 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
+              <div className="mb-3 rounded-xl bg-destructive/10 border border-destructive/30 px-3.5 py-2.5 text-xs text-destructive">
                 {error}
               </div>
             )}
 
             <form onSubmit={handleUpdateVariant} className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-foreground mb-1">
                   Kode SKU
                 </label>
                 <input
                   required
                   value={editSku}
                   onChange={(e) => setEditSku(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono"
+                  className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-foreground mb-1">
                     Warna
                   </label>
                   <input
                     required
                     value={editColor}
                     onChange={(e) => setEditColor(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-foreground mb-1">
                     Size
                   </label>
                   <input
                     required
                     value={editSize}
                     onChange={(e) => setEditSize(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-foreground mb-1">
                   Minimum Stock Alert (Threshold)
                 </label>
                 <input
@@ -947,15 +1058,15 @@ export function ProductsManager({
                   required
                   value={editMinStock}
                   onChange={(e) => setEditMinStock(Number(e.target.value))}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring tabular-nums"
                 />
               </div>
-              <div className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2.5">
+              <div className="flex items-center justify-between rounded-xl border border-border bg-muted/30 px-3 py-2.5">
                 <div>
-                  <p className="text-xs font-medium text-slate-800">
+                  <p className="text-xs font-medium text-foreground">
                     Status SKU Aktif
                   </p>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-muted-foreground">
                     SKU nonaktif tidak muncul di daftar scan &amp; stok masuk
                   </p>
                 </div>
@@ -963,30 +1074,26 @@ export function ProductsManager({
                   type="checkbox"
                   checked={editIsActive}
                   onChange={(e) => setEditIsActive(e.target.checked)}
-                  className="h-4 w-4 accent-slate-900"
+                  className="h-4 w-4 accent-primary"
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-2">
-                <button
+              <div className="flex justify-end gap-2 pt-3 border-t border-border">
+                <Button
                   type="button"
+                  variant="outline"
                   onClick={() => setEditingVariant(null)}
-                  className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700"
                 >
                   Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 disabled:opacity-50"
-                >
+                </Button>
+                <Button type="submit" disabled={saving}>
                   {saving ? "Menyimpan..." : "Simpan Perubahan"}
-                </button>
+                </Button>
               </div>
             </form>
           </div>
-        </div>
-      )}
+        )}
+      </MotionModal>
     </div>
   );
 }

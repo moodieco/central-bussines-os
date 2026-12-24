@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/db/server";
 import { getUserPlatformContext } from "@/lib/core/context";
 import { recordAuditLog } from "@/lib/core/audit";
+import { syncProductionOrderInDb } from "@/lib/production/sync";
 
 const receivingSchema = z.object({
   idempotency_key: z.string().trim().max(120).optional().nullable(),
@@ -206,21 +207,27 @@ export async function POST(request: Request) {
           );
 
         await admin.from("stock_movements").insert({
-          reference_no: `${recNo}-${poItem.sku}`,
+          organization_id: orgId,
+          movement_code: `${recNo}-${poItem.sku}-${Date.now().toString().slice(-4)}`,
           variant_id: poItem.variant_id,
-          movement_type: "IN",
-          source_type: "PRODUCTION_RECEIVING",
-          quantity: it.good_qty,
+          type: "IN",
+          movement_category: "PRODUCTION_RECEIVING",
+          quantity_delta: it.good_qty,
+          stock_before: currentAvail,
+          stock_after: currentAvail + it.good_qty,
+          reference_type: "production_receiving",
+          reference_id: recRow.id,
           notes: `Penerimaan produksi ${po.po_number} (${recNo})`,
-          created_by: ctx.profile.id,
+          user_id: ctx.profile.id,
         });
 
         await admin.from("inventory_batches").insert({
           organization_id: orgId,
-          batch_code: `BCH-${recNo}-${String(poItem.sku).slice(0, 8)}`,
+          batch_code: `BCH-${recNo}-${String(poItem.sku).slice(0, 8)}-${Date.now().toString().slice(-4)}`,
           variant_id: poItem.variant_id,
           source_type: "production",
-          source_id: recRow.id,
+          source_reference_id: recRow.id,
+          cost_basis: "actual_production_cost",
           initial_qty: it.good_qty,
           remaining_qty: it.good_qty,
           unit_cost: it.unit_cost_applied,
@@ -295,6 +302,8 @@ export async function POST(request: Request) {
   }
 
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+
+  await syncProductionOrderInDb(admin, d.production_order_id, orgId);
 
   await recordAuditLog({
     userId: ctx.profile.id,

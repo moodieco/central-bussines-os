@@ -48,8 +48,8 @@ export default async function AppsSelectionPage() {
                 control: "Employees, users, roles, permissions, devices, and audit logs",
                 finance: "Cash & bank, transactions, AR/AP, valuation, production costs, accounting",
                 payroll: "Session performance, salaries, incentives, and employee payouts",
-                production: "Fabric procurement, fabric inventory, production orders, vendors, Surat Jalan",
-                warehouse: "Stock, products & SKUs, stock-in, stock-out, and marketing requests",
+                production: "Fabric procurement, fabric inventory, products & SKUs, production orders, vendors, Surat Jalan",
+                warehouse: "Stock, stock-in, stock-out, adjustments, and marketing requests",
               };
               const desc =
                 initialPreferences.language === "en"

@@ -147,6 +147,8 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "finishing:manage",
   ],
   manager_production: [
+    "product:write",
+    "qr:print",
     "production.view",
     "production.order.create",
     "production.order.edit",
@@ -165,6 +167,7 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "production.reports.view",
   ],
   staff_production: [
+    "qr:print",
     "production.view",
     "production.procurement.view",
     "production.dispatch.create",
@@ -306,7 +309,7 @@ export interface NavItem {
   label: string;
   href: string;
   icon: string;
-  group: "General" | "Products" | "Operations" | "Management";
+  group: "General" | "Operations" | "Management";
   requiredPermission?: Permission;
 }
 
@@ -339,13 +342,6 @@ export const NAV_ITEMS: NavItem[] = [
     icon: "History",
     group: "General",
     requiredPermission: "transactions:read",
-  },
-  {
-    label: "Products & SKU",
-    href: "/products",
-    icon: "Package",
-    group: "Products",
-    requiredPermission: "product:write",
   },
   {
     label: "Adjustments",

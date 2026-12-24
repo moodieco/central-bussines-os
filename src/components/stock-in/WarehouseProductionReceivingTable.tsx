@@ -374,7 +374,7 @@ export function WarehouseProductionReceivingTable({
                                               type="number"
                                               min="0"
                                               max={rem}
-                                              placeholder="0"
+                                              placeholder="Defect"
                                               disabled={rem <= 0}
                                               value={rowIn.defect}
                                               onChange={(e) =>
@@ -452,7 +452,7 @@ export function WarehouseProductionReceivingTable({
                                               type="number"
                                               min="0"
                                               max={rem}
-                                              placeholder="0"
+                                              placeholder="Defect"
                                               disabled={rem <= 0}
                                               value={rowIn.defect}
                                               onChange={(e) =>

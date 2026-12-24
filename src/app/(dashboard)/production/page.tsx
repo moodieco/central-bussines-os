@@ -9,6 +9,7 @@ import {
   type ProductionWidgetBoardData,
 } from "@/components/widgets/ProductionWidgetBoard";
 import type { WidgetInstance } from "@/lib/widgets/types";
+import { computePoMetricsFromChildren } from "@/lib/production/sync";
 
 export default async function ProductionDashboardPage({
   searchParams,
@@ -23,7 +24,7 @@ export default async function ProductionDashboardPage({
   let ordersQuery = admin
     .from("production_orders")
     .select(
-      "id, po_number, order_date, target_date, vendor_id, target_qty, in_production_qty, completed_sewing_qty, good_received_qty, defect_qty, shortage_qty, status, production_order_items ( product_name, target_qty, good_received_qty )"
+      "id, po_number, order_date, target_date, vendor_id, target_qty, cut_completed_qty, cmt_dispatched_qty, in_production_qty, completed_sewing_qty, good_received_qty, defect_qty, shortage_qty, status, production_order_items ( id, estimated_fabric_qty, target_qty, cut_completed_qty, cmt_dispatched_qty, completed_sewing_qty, good_received_qty, defect_qty, shortage_qty, product_name )"
     )
     .order("order_date", { ascending: false })
     .limit(500);
@@ -82,7 +83,24 @@ export default async function ProductionDashboardPage({
     0
   );
 
-  const nonCancelled = orders.filter((o) => o.status !== "CANCELLED");
+  const nonCancelled = orders
+    .filter((o) => o.status !== "CANCELLED")
+    .map((o) => {
+      const m = computePoMetricsFromChildren(
+        (o.production_order_items ?? []) as Array<Record<string, number>>,
+        [],
+        o
+      );
+      return {
+        ...o,
+        target_qty: m.denom,
+        in_production_qty: m.inProductionTotal,
+        completed_sewing_qty: m.completedSewingTotal,
+        good_received_qty: m.goodTotal,
+        defect_qty: m.defectTotal,
+        shortage_qty: m.shortageTotal,
+      };
+    });
   const totalTarget = nonCancelled.reduce((s, o) => s + Number(o.target_qty || 0), 0);
   const inSewingUnits = nonCancelled.reduce((s, o) => s + Number(o.in_production_qty || 0), 0);
   const completedSewingUnits = nonCancelled.reduce(

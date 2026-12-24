@@ -111,7 +111,10 @@ export function MotionModal({
               duration: reduced ? 0 : 0.24,
               ease: CORBEL_EASING.EXPO,
             }}
-            className={cn("relative z-10 w-full", maxWidthClass)}
+            className={cn(
+              "relative z-10 w-full bg-card text-card-foreground border border-border rounded-2xl shadow-surface-raised overflow-hidden",
+              maxWidthClass
+            )}
           >
             {children}
           </motion.div>

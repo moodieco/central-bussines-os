@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/db/server";
 import { getUserPlatformContext } from "@/lib/core/context";
 import { recordAuditLog } from "@/lib/core/audit";
 import { createAutoSuratJalan } from "@/lib/production/surat-jalan";
+import { syncProductionOrderInDb } from "@/lib/production/sync";
 
 const cuttingDispatchSchema = z.object({
   action: z.literal("cutting_dispatch"),
@@ -83,11 +84,30 @@ const cmtDispatchSchema = z.object({
     .min(1),
 });
 
+const saveSewingAllocationsSchema = z.object({
+  action: z.literal("save_sewing_allocations"),
+  production_order_id: z.string().uuid(),
+  issue_surat_jalan: z.boolean().default(false),
+  dispatch_date: z.string().min(8).optional(),
+  notes: z.string().trim().max(500).optional().nullable(),
+  allocations: z
+    .array(
+      z.object({
+        production_order_item_id: z.string().uuid(),
+        vendor_id: z.string().uuid(),
+        allocated_qty: z.coerce.number().int().min(0),
+        notes: z.string().trim().max(300).optional().nullable(),
+      })
+    )
+    .default([]),
+});
+
 const stagePostSchema = z.discriminatedUnion("action", [
   cuttingDispatchSchema,
   verifyDispatchSchema,
   cuttingVerificationSchema,
   cmtDispatchSchema,
+  saveSewingAllocationsSchema,
 ]);
 
 export async function GET(request: Request) {
@@ -491,6 +511,8 @@ export async function POST(request: Request) {
       notes: d.verification_notes ?? null,
     });
 
+    await syncProductionOrderInDb(admin, po.id, orgId);
+
     return NextResponse.json({ ok: true });
   }
 
@@ -583,8 +605,25 @@ export async function POST(request: Request) {
     }
 
     // Update per-SKU cut_completed_qty and sync target_qty to actual cut result (Spec §3.2)
+    const poItemsMapForCut = new Map(
+      ((po.production_order_items ?? []) as Array<{ id: string; sku: string; cmt_dispatched_qty?: number }>).map((it) => [it.id, it])
+    );
     for (const r of d.sku_results) {
-      await admin
+      const existingIt = poItemsMapForCut.get(r.production_order_item_id);
+      if (!existingIt) continue;
+      const alreadyAllocated = Number(existingIt.cmt_dispatched_qty ?? 0);
+      if (r.cut_completed_qty < alreadyAllocated) {
+        return NextResponse.json(
+          {
+            error: `Hasil cutting SKU ${existingIt.sku} (${r.cut_completed_qty} pcs) tidak boleh lebih kecil dari jumlah yang sudah dialokasikan ke vendor (${alreadyAllocated} pcs).`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    for (const r of d.sku_results) {
+      const { error: itemUpdErr } = await admin
         .from("production_order_items")
         .update({
           cut_completed_qty: r.cut_completed_qty,
@@ -592,9 +631,12 @@ export async function POST(request: Request) {
         })
         .eq("id", r.production_order_item_id)
         .eq("production_order_id", po.id);
+      if (itemUpdErr) {
+        return NextResponse.json({ error: itemUpdErr.message }, { status: 400 });
+      }
     }
 
-    // Reconcile fabric_balances per fabric row (or fallback to primary po.fabric_id)
+    // Reconcile fabric_balances per fabric row (consume from in_vendor_qty first, then PO's reserved_qty)
     const reconcileList = fabricRows ?? [
       {
         fabric_id: po.fabric_id,
@@ -613,18 +655,34 @@ export async function POST(request: Request) {
         Number(fItem.leftover_qty || 0);
       if (fTotalOut <= 0) continue;
 
-      const { data: bal } = await admin
-        .from("fabric_balances")
-        .select("*")
-        .eq("fabric_id", fItem.fabric_id)
-        .eq("organization_id", orgId)
-        .maybeSingle();
+      const [{ data: bal }, { data: poResv }] = await Promise.all([
+        admin
+          .from("fabric_balances")
+          .select("*")
+          .eq("fabric_id", fItem.fabric_id)
+          .eq("organization_id", orgId)
+          .maybeSingle(),
+        admin
+          .from("production_order_fabric_reservations")
+          .select("*")
+          .eq("production_order_id", po.id)
+          .eq("fabric_id", fItem.fabric_id)
+          .maybeSingle(),
+      ]);
 
       if (bal) {
+        const fromInVendor = Math.min(fTotalOut, Number(bal.in_vendor_qty ?? 0));
+        const remainingOut = fTotalOut - fromInVendor;
+        const poResvRem = poResv
+          ? Math.max(0, Number(poResv.reserved_qty) - Number(poResv.dispatched_qty) - Number(poResv.released_qty))
+          : 0;
+        const fromReserved = Math.min(remainingOut, poResvRem, Number(bal.reserved_qty ?? 0));
+
         await admin
           .from("fabric_balances")
           .update({
-            in_vendor_qty: Math.max(0, Number(bal.in_vendor_qty) - fTotalOut),
+            in_vendor_qty: Math.max(0, Number(bal.in_vendor_qty) - fromInVendor),
+            reserved_qty: Math.max(0, Number(bal.reserved_qty) - fromReserved),
             consumed_qty: Number(bal.consumed_qty) + Number(fItem.used_qty || 0),
             waste_qty:
               Number(bal.waste_qty) +
@@ -634,6 +692,16 @@ export async function POST(request: Request) {
             updated_at: nowIso,
           })
           .eq("fabric_id", fItem.fabric_id);
+
+        if (poResv && fromReserved > 0) {
+          await admin
+            .from("production_order_fabric_reservations")
+            .update({
+              dispatched_qty: Number(poResv.dispatched_qty) + fromReserved,
+              updated_at: nowIso,
+            })
+            .eq("id", poResv.id);
+        }
 
         if (Number(fItem.leftover_qty || 0) > 0) {
           await admin.from("fabric_movements").insert({
@@ -722,7 +790,19 @@ export async function POST(request: Request) {
       poUpdates.cutting_completed_by = ctx.profile.id;
     }
 
-    await admin.from("production_orders").update(poUpdates).eq("id", po.id);
+    const { error: poUpdErr } = await admin
+      .from("production_orders")
+      .update(poUpdates)
+      .eq("id", po.id);
+
+    if (poUpdErr) {
+      return NextResponse.json(
+        { error: `Gagal memperbarui header Production Order: ${poUpdErr.message}` },
+        { status: 500 }
+      );
+    }
+
+    await syncProductionOrderInDb(admin, po.id, orgId);
 
     // Log Finance obligation hook (Pending Cost or Estimated bill) on cutting finalization
     if (d.is_finalized && po.cutter_vendor_id) {
@@ -784,6 +864,351 @@ export async function POST(request: Request) {
     });
 
     return NextResponse.json({ verification }, { status: 201 });
+  }
+
+  if (d.action === "save_sewing_allocations") {
+    if (
+      !ctx.permissions.includes("production.dispatch.create") &&
+      !ctx.permissions.includes("production.order.edit")
+    ) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const [{ data: po }, { data: existingAllocs }, { data: orgVendors }] = await Promise.all([
+      admin
+        .from("production_orders")
+        .select("*, production_order_items (*)")
+        .eq("id", d.production_order_id)
+        .eq("organization_id", orgId)
+        .single(),
+      admin
+        .from("production_sewing_allocations")
+        .select("*")
+        .eq("production_order_id", d.production_order_id)
+        .eq("organization_id", orgId),
+      admin
+        .from("production_vendors")
+        .select("*")
+        .eq("organization_id", orgId),
+    ]);
+
+    if (!po) {
+      return NextResponse.json({ error: "Production Order tidak ditemukan" }, { status: 404 });
+    }
+    if (po.status === "CANCELLED") {
+      return NextResponse.json({ error: "Production Order sudah dibatalkan" }, { status: 400 });
+    }
+
+    const poItemsMap = new Map(
+      ((po.production_order_items ?? []) as Array<Record<string, unknown>>).map((it) => [String(it.id), it])
+    );
+    const vendorMap = new Map((orgVendors ?? []).map((v) => [v.id, v]));
+
+    // Deduplicate/sum incoming allocations by (item_id::vendor_id)
+    const desiredMap = new Map<string, { itemId: string; vendorId: string; qty: number; notes: string | null }>();
+    for (const row of d.allocations) {
+      if (!poItemsMap.has(row.production_order_item_id)) {
+        return NextResponse.json({ error: "Item SKU tidak termasuk dalam PO ini" }, { status: 400 });
+      }
+      if (!vendorMap.has(row.vendor_id)) {
+        return NextResponse.json({ error: "Vendor penjahit tidak ditemukan" }, { status: 400 });
+      }
+      const key = `${row.production_order_item_id}::${row.vendor_id}`;
+      const prev = desiredMap.get(key);
+      if (prev) {
+        prev.qty += row.allocated_qty;
+        if (row.notes) prev.notes = row.notes;
+      } else {
+        desiredMap.set(key, {
+          itemId: row.production_order_item_id,
+          vendorId: row.vendor_id,
+          qty: row.allocated_qty,
+          notes: row.notes ?? null,
+        });
+      }
+    }
+
+    // Validate against already-received floor per (item_id, vendor_id)
+    const existingList = existingAllocs ?? [];
+    const existingMap = new Map(
+      existingList.map((a) => [`${a.production_order_item_id}::${a.vendor_id}`, a])
+    );
+    for (const ex of existingList) {
+      const key = `${ex.production_order_item_id}::${ex.vendor_id}`;
+      const received =
+        Number(ex.good_received_qty ?? 0) +
+        Number(ex.defect_qty ?? 0) +
+        Number(ex.shortage_qty ?? 0);
+      const desiredQty = desiredMap.get(key)?.qty ?? 0;
+      if (desiredQty < received) {
+        const it = poItemsMap.get(ex.production_order_item_id);
+        const vName = vendorMap.get(ex.vendor_id)?.name ?? "Vendor";
+        return NextResponse.json(
+          {
+            error: `Alokasi ${vName} untuk SKU ${String(it?.sku ?? "")} (${desiredQty} pcs) tidak boleh lebih kecil dari jumlah yang sudah diterima Warehouse (${received} pcs).`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    // Validate total allocated per SKU <= actual cutting result
+    const totalAllocByItem = new Map<string, number>();
+    for (const des of desiredMap.values()) {
+      if (des.qty <= 0) continue;
+      totalAllocByItem.set(des.itemId, (totalAllocByItem.get(des.itemId) ?? 0) + des.qty);
+    }
+    for (const [itemId, totalAlloc] of totalAllocByItem.entries()) {
+      const it = poItemsMap.get(itemId)!;
+      const cutMax = Number(it.cut_completed_qty ?? 0);
+      if (totalAlloc > cutMax) {
+        return NextResponse.json(
+          {
+            error: `Total alokasi SKU ${String(it.sku ?? "")} (${totalAlloc} pcs) melebihi hasil cutting aktual (${cutMax} pcs).`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const positiveDeltaByVendor = new Map<string, Array<{ itemId: string; pcsQty: number }>>();
+
+    // Delete removed or zeroed unreceived allocations
+    for (const ex of existingList) {
+      const key = `${ex.production_order_item_id}::${ex.vendor_id}`;
+      const desired = desiredMap.get(key);
+      if (!desired || desired.qty <= 0) {
+        const { error: delErr } = await admin
+          .from("production_sewing_allocations")
+          .delete()
+          .eq("id", ex.id);
+        if (delErr) {
+          return NextResponse.json({ error: delErr.message }, { status: 400 });
+        }
+      }
+    }
+
+    // Upsert active allocations and record positive deltas for optional SJ/Finance
+    for (const [key, des] of desiredMap.entries()) {
+      if (des.qty <= 0) continue;
+      const ex = existingMap.get(key);
+      const prevQty = ex ? Number(ex.allocated_qty ?? 0) : 0;
+      const delta = des.qty - prevQty;
+      if (delta > 0) {
+        const list = positiveDeltaByVendor.get(des.vendorId) ?? [];
+        list.push({ itemId: des.itemId, pcsQty: delta });
+        positiveDeltaByVendor.set(des.vendorId, list);
+      }
+
+      if (ex) {
+        if (des.qty !== prevQty || (des.notes ?? null) !== (ex.notes ?? null)) {
+          const { error: updErr } = await admin
+            .from("production_sewing_allocations")
+            .update({
+              allocated_qty: des.qty,
+              notes: des.notes ?? d.notes ?? ex.notes ?? null,
+              updated_at: nowIso,
+            })
+            .eq("id", ex.id);
+          if (updErr) {
+            return NextResponse.json({ error: updErr.message }, { status: 400 });
+          }
+        }
+      } else {
+        const { error: insErr } = await admin
+          .from("production_sewing_allocations")
+          .insert({
+            organization_id: orgId,
+            production_order_id: po.id,
+            production_order_item_id: des.itemId,
+            vendor_id: des.vendorId,
+            allocated_qty: des.qty,
+            notes: des.notes ?? d.notes ?? null,
+            created_by: ctx.profile.id,
+          });
+        if (insErr) {
+          return NextResponse.json({ error: insErr.message }, { status: 400 });
+        }
+      }
+    }
+
+    // Optionally generate Surat Jalan CMT & Finance obligation for positive deltas per vendor
+    const createdSjs: Array<{ id: string; sj_number: string; vendor_name: string }> = [];
+    const dispatchDate = d.dispatch_date ?? nowIso.slice(0, 10);
+
+    if (d.issue_surat_jalan && positiveDeltaByVendor.size > 0) {
+      for (const [vId, items] of positiveDeltaByVendor.entries()) {
+        const cmtVendor = vendorMap.get(vId);
+        if (!cmtVendor) continue;
+        const totalDeltaPcs = items.reduce((s, x) => s + x.pcsQty, 0);
+        if (totalDeltaPcs <= 0) continue;
+
+        const { data: dspNo } = await admin.rpc("next_document_number", {
+          p_org_id: orgId,
+          p_doc_type: "CMT_DISPATCH",
+          p_prefix: "DSP-CMT",
+        });
+        const dispatchNo = dspNo ? String(dspNo) : `DSP-CMT-${Date.now().toString().slice(-6)}`;
+
+        const { data: dispatch, error: dspErr } = await admin
+          .from("production_dispatches")
+          .insert({
+            organization_id: orgId,
+            dispatch_no: dispatchNo,
+            dispatch_date: dispatchDate,
+            production_order_id: po.id,
+            vendor_id: cmtVendor.id,
+            fabric_id: po.fabric_id,
+            qty_sent: totalDeltaPcs,
+            unit: "pcs",
+            target_qty: totalDeltaPcs,
+            pcs_qty: totalDeltaPcs,
+            items_snapshot: items.map((x) => ({
+              production_order_item_id: x.itemId,
+              pcs_qty: x.pcsQty,
+            })),
+            stage: "CMT",
+            verification_status: "VERIFIED",
+            verified_by: ctx.profile.id,
+            verified_at: nowIso,
+            sender_pic: ctx.profile.full_name,
+            receiver_pic: cmtVendor.pic_name ?? cmtVendor.name,
+            notes: d.notes ?? null,
+            created_by: ctx.profile.id,
+          })
+          .select()
+          .single();
+
+        if (dspErr || !dispatch) {
+          return NextResponse.json(
+            { error: dspErr?.message ?? `Gagal membuat dispatch CMT untuk ${cmtVendor.name}` },
+            { status: 400 }
+          );
+        }
+
+        const sjItems = items.map((x) => {
+          const poItem = poItemsMap.get(x.itemId)!;
+          return {
+            item_name: String(poItem.product_name ?? poItem.sku),
+            item_code: po.po_number,
+            sku: String(poItem.sku),
+            variant_info: `${poItem.color ?? ""} / ${poItem.size ?? ""}`.trim(),
+            quantity: x.pcsQty,
+            unit: "pcs",
+            notes: "Alokasi hasil potong untuk penjahitan CMT",
+          };
+        });
+
+        const sj = await createAutoSuratJalan({
+          admin,
+          orgId,
+          userId: ctx.profile.id,
+          userName: ctx.profile.full_name,
+          productionOrderId: po.id,
+          stage: "CMT",
+          sjType: "CUT_GOODS_TO_CMT",
+          issueDate: dispatchDate,
+          referenceType: "production_dispatch",
+          referenceId: dispatch.id,
+          recipientName: cmtVendor.name,
+          recipientPic: cmtVendor.pic_name,
+          recipientAddress: cmtVendor.address,
+          recipientPhone: cmtVendor.phone,
+          recipientMapsUrl: (cmtVendor as { maps_url?: string | null }).maps_url ?? null,
+          notes: d.notes ?? `Alokasi jahit CMT ${cmtVendor.name} untuk PO ${po.po_number}`,
+          items: sjItems,
+        });
+
+        await admin
+          .from("production_dispatches")
+          .update({ delivery_order_id: sj.id })
+          .eq("id", dispatch.id);
+
+        createdSjs.push({ id: sj.id, sj_number: sj.sj_number, vendor_name: cmtVendor.name });
+
+        const rate = Number(cmtVendor.sewing_rate ?? 0);
+        const amount = Math.round(rate * totalDeltaPcs);
+        const idempCostKey = `cmt-cost-${dispatch.id}`;
+        await admin.from("production_costs").insert({
+          organization_id: orgId,
+          production_order_id: po.id,
+          cost_category: "SEWING",
+          description: `Jasa Jahit/CMT ${po.po_number} (${totalDeltaPcs} pcs · ${cmtVendor.name})`,
+          estimated_amount: amount,
+          actual_amount: amount,
+          quantity: totalDeltaPcs,
+          unit_rate: rate,
+          vendor_id: cmtVendor.id,
+          posted_status: amount > 0 ? "POSTED" : "DRAFT",
+          billing_status: amount > 0 ? "UNPAID" : "PENDING_COST",
+          idempotency_key: idempCostKey,
+          created_by: ctx.profile.id,
+        });
+
+        await admin.from("accounts_payable").insert({
+          organization_id: orgId,
+          bill_code: `AP-CMT-${po.po_number}-${Date.now().toString().slice(-4)}`,
+          supplier_name: cmtVendor.name,
+          supplier_contact: cmtVendor.phone ?? null,
+          issue_date: dispatchDate,
+          due_date: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
+          total_amount: amount,
+          paid_amount: 0,
+          status: amount > 0 ? "unpaid" : "pending_cost",
+          source_type: "production_cmt",
+          source_id: dispatch.id,
+          idempotency_key: `ap-${idempCostKey}`,
+          notes: `Jasa jahit CMT ${cmtVendor.name} untuk PO ${po.po_number} (${totalDeltaPcs} pcs)`,
+          created_by: ctx.profile.id,
+        });
+      }
+    }
+
+    const syncedMetrics = await syncProductionOrderInDb(admin, po.id, orgId);
+
+    // Summarize allocation distribution for event log
+    const byVendorSum = new Map<string, number>();
+    for (const des of desiredMap.values()) {
+      if (des.qty <= 0) continue;
+      const vn = vendorMap.get(des.vendorId)?.name ?? "Vendor";
+      byVendorSum.set(vn, (byVendorSum.get(vn) ?? 0) + des.qty);
+    }
+    const distSummary = Array.from(byVendorSum.entries())
+      .map(([n, q]) => `${n}: ${q} pcs`)
+      .join(", ");
+
+    await admin.from("production_order_events").insert({
+      organization_id: orgId,
+      production_order_id: po.id,
+      event_type: "SEWING_ALLOCATION_UPDATED",
+      event_label: `Alokasi vendor jahit diperbarui (${syncedMetrics?.allocatedTotal ?? 0}/${syncedMetrics?.cutTotal ?? 0} pcs)${distSummary ? ` — ${distSummary}` : ""}`,
+      quantity: syncedMetrics?.allocatedTotal ?? 0,
+      actor_id: ctx.profile.id,
+      notes: d.notes ?? null,
+    });
+
+    await recordAuditLog({
+      userId: ctx.profile.id,
+      appKey: "production",
+      organizationId: orgId,
+      action: "SEWING_ALLOCATION_SAVED",
+      entityType: "production_orders",
+      entityId: po.id,
+      metadata: {
+        po_number: po.po_number,
+        allocated_total: syncedMetrics?.allocatedTotal ?? 0,
+        cut_total: syncedMetrics?.cutTotal ?? 0,
+        vendors: distSummary,
+        surat_jalan_count: createdSjs.length,
+      },
+    });
+
+    return NextResponse.json({
+      ok: true,
+      metrics: syncedMetrics,
+      createdSuratJalans: createdSjs,
+    });
   }
 
   // action === "cmt_dispatch"
@@ -1018,6 +1443,8 @@ export async function POST(request: Request) {
     actor_id: ctx.profile.id,
     notes: d.notes ?? null,
   });
+
+  await syncProductionOrderInDb(admin, po.id, orgId);
 
   return NextResponse.json({ dispatch, suratJalan: sj }, { status: 201 });
 }

@@ -51,7 +51,7 @@ export const DEFAULT_PLATFORM_APPS: PlatformApp[] = [
   {
     key: "production",
     name: "Production",
-    description: "Pembelian kain, inventori bahan baku, production order, vendor, dan Surat Jalan",
+    description: "Pembelian kain, inventori bahan baku, produk & SKU, production order, vendor, dan Surat Jalan",
     base_path: "/production",
     icon: "Factory",
     color: "amber",
@@ -61,7 +61,7 @@ export const DEFAULT_PLATFORM_APPS: PlatformApp[] = [
   {
     key: "warehouse",
     name: "Warehouse",
-    description: "Stok, produk & SKU, stock-in, stock-out, dan permintaan marketing",
+    description: "Stok, stock-in, stock-out, adjustment, dan permintaan marketing",
     base_path: "/",
     icon: "Boxes",
     color: "slate",
@@ -99,6 +99,13 @@ export const PRODUCTION_NAV_ITEMS: AppNavItem[] = [
     icon: "ClipboardList",
     group: "Production",
     requiredPermission: "production.view",
+  },
+  {
+    label: "Products & SKU",
+    href: "/production/products",
+    icon: "Package",
+    group: "Production",
+    requiredPermission: "product:write",
   },
   {
     label: "Vendor",
@@ -300,7 +307,6 @@ export const ALL_PERMISSION_GROUPS: {
     appLabel: "Warehouse",
     permissions: [
       { key: "inventory:read", label: "Inventory Read", description: "Lihat stok & dashboard" },
-      { key: "product:write", label: "Product & SKU Write", description: "Buat & edit produk/SKU" },
       { key: "stock_in:create", label: "Stock In Create", description: "Input barang masuk" },
       { key: "outbound:scan", label: "Stock Out & Scan", description: "Scan QR & stock out manual" },
       { key: "qr:print", label: "QR Print", description: "Cetak label QR" },
@@ -347,6 +353,7 @@ export const ALL_PERMISSION_GROUPS: {
       { key: "production.order.create", label: "Create Production Order", description: "Buat Production Order baru" },
       { key: "production.order.edit", label: "Edit Production Order", description: "Edit Production Order" },
       { key: "production.order.approve", label: "Approve Production Order", description: "Setujui Production Order" },
+      { key: "product:write", label: "Product & SKU Write", description: "Buat & edit produk/SKU" },
       { key: "production.procurement.view", label: "Procurement View", description: "Lihat pembelian kain" },
       { key: "production.procurement.create", label: "Procurement Create", description: "Buat & terima pembelian kain" },
       { key: "production.vendor.manage", label: "Vendor Manage", description: "Kelola direktori vendor penjahit" },
