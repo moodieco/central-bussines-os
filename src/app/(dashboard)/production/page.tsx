@@ -217,8 +217,8 @@ export default async function ProductionDashboardPage({
             <Link href="/production/orders" className={buttonVariants({ variant: "outline", size: "sm" })}>
               Production Orders
             </Link>
-            <Link href="/production/surat-jalan" className={buttonVariants({ size: "sm" })}>
-              Buat Surat Jalan
+            <Link href="/production/orders" className={buttonVariants({ size: "sm" })}>
+              Kelola PO &amp; Surat Jalan
             </Link>
           </div>
         }

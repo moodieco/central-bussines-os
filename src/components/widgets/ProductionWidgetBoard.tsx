@@ -436,8 +436,8 @@ export function ProductionWidgetBoard({
                     <ClipboardList className="h-4 w-4 text-muted-foreground" />
                     <span className="text-sm font-semibold">{def.title}</span>
                   </div>
-                  <Link href="/production/tracking" className="text-xs text-primary hover:underline">
-                    Semua Tracking
+                  <Link href="/production/orders" className="text-xs text-primary hover:underline">
+                    Semua Order
                   </Link>
                 </div>
                 <div className="space-y-2 overflow-y-auto pr-1">

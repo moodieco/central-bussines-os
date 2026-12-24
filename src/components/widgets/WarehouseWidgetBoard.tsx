@@ -49,7 +49,6 @@ export interface WarehouseWidgetData {
   stockIn30d: number;
   stockOut30d: number;
   pendingAdjustments: number;
-  pendingFinishing: number;
   categoryBreakdown: Array<{ category: string; units: number }>;
   dailyMovement: Array<{ date: string; inQty: number; outQty: number }>;
   outboundByCategory: Array<{ category: string; units: number }>;

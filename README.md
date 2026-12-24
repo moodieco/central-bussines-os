@@ -1,23 +1,30 @@
-# Central Warehouse OS — WMS UMKM
+# Central Business OS (CBOS)
 
-Sistem manajemen gudang terpusat berbasis QR untuk UMKM (Next.js App Router + TypeScript + Tailwind CSS + Supabase PostgreSQL + PWA).
+Platform operasional bisnis terpadu: **Central Control**, **Finance**, **Payroll**, **Production**, dan **Warehouse** (Next.js App Router + TypeScript + Tailwind CSS + Supabase PostgreSQL + PWA).
 
-## Setup di VS Code
+## Setup Lokal
 
-1. **Install Node.js (LTS)** jika belum terpasang di komputer Anda (`https://nodejs.org`).
-2. **Buka folder project** `warehouse-os` di VS Code, lalu install dependencies:
+1. **Install dependencies:**
    ```bash
    npm install
    ```
-3. **Setup Supabase:**
-   - Buat project baru di [Supabase](https://supabase.com).
-   - Salin `.env.example` menjadi `.env.local` dan isi `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, dan `SUPABASE_SERVICE_ROLE_KEY`.
-   - Jalankan ketiga file migrasi SQL di folder `supabase/migrations/` secara berurutan melalui **Supabase SQL Editor**:
-     1. `0001_init_schema.sql`
-     2. `0002_rpc_stock_ops.sql`
-     3. `0003_rls_policies.sql`
-4. **Jalankan development server:**
+2. **Konfigurasi Environment:**
+   Salin `.env.example` menjadi `.env.local` dan isi `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, dan `SUPABASE_SERVICE_ROLE_KEY`.
+3. **Jalankan Migrasi Database:**
+   Jalankan seluruh file di `supabase/migrations/` secara berurutan (`0001_warehouse_os.sql` s/d `0013_fabric_roll_and_production_revision.sql`) melalui **Supabase SQL Editor**.
+4. **Jalankan Development Server:**
    ```bash
    npm run dev
    ```
    Buka `http://localhost:3000`.
+
+## Scripts
+
+- `npm run dev` — Jalankan server pengembangan
+- `npm run build` — Build produksi
+- `npm run typecheck` — Pemeriksaan TypeScript (`tsc --noEmit`)
+- `npm run seed:dummy` — Seed data dummy untuk pengujian (`scripts/seed-dummy-data.mjs`)
+
+## Dokumentasi Tambahan
+
+- Panduan migrasi database Supabase ke VPS mandiri: [docs/VPS_MIGRATION_MACBOOK.md](docs/VPS_MIGRATION_MACBOOK.md)

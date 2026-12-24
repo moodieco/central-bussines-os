@@ -339,8 +339,8 @@ export function ControlWidgetBoard({
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <p className="text-xs font-semibold text-foreground">Application Registry</p>
-                  <Link href="/control/apps" className="text-[11px] font-medium text-primary hover:underline">
-                    Kelola Apps
+                  <Link href="/control/users" className="text-[11px] font-medium text-primary hover:underline">
+                    Kelola Akses
                   </Link>
                 </div>
                 <div className="space-y-2">

@@ -147,7 +147,6 @@ export default async function OverviewPage() {
     mov30Res,
     batchesRes,
     adjRes,
-    finishingRes,
     layoutRes,
     cmtRes,
   ] = await Promise.all([
@@ -176,10 +175,6 @@ export default async function OverviewPage() {
       .from("stock_adjustments")
       .select("id", { count: "exact", head: true })
       .eq("status", "pending"),
-    admin
-      .from("finishing_batches")
-      .select("id", { count: "exact", head: true })
-      .in("status", ["pending", "in_progress"]),
     admin
       .from("dashboard_widget_layouts")
       .select("layout")
@@ -328,7 +323,6 @@ export default async function OverviewPage() {
     stockIn30d,
     stockOut30d,
     pendingAdjustments: adjRes.count ?? 0,
-    pendingFinishing: finishingRes.count ?? 0,
     categoryBreakdown: Array.from(categoryMap.entries())
       .map(([category, units]) => ({ category, units }))
       .sort((a, b) => b.units - a.units),

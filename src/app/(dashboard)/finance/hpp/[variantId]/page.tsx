@@ -94,14 +94,14 @@ export default async function HppVariantDetailPage({
         actions={
           <>
             <Link
-              href="/finance/hpp"
+              href="/finance/valuation?tab=hpp"
               className={buttonVariants({ variant: "outline", size: "sm" })}
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              Kembali ke HPP Library
+              Kembali ke Valuation &amp; HPP
             </Link>
             <Link
-              href={`/finance/hpp?variantId=${variant.id}`}
+              href="/finance/valuation?tab=hpp"
               className={buttonVariants({ variant: "default", size: "sm" })}
             >
               + Update Versi HPP
@@ -117,7 +117,7 @@ export default async function HppVariantDetailPage({
           hint={
             currentApproved
               ? `Versi v${currentApproved.version_no} · Berlaku ${formatDate(currentApproved.effective_date)}`
-              : "Wajib diisi sebelum Stock-In"
+              : "Opsional (Stock-In tetap berjalan tanpa HPP)"
           }
           icon={<Tags className="h-4 w-4" />}
         />
