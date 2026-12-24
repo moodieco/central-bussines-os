@@ -228,17 +228,14 @@ export function ProductionOrderWorkflowModal({
     return cutters.length > 0 ? cutters : vendors;
   }, [vendors]);
 
-  // All non-fabric vendors can be chosen for sewing (prioritize 'production' category at top)
-  const sewingVendors = useMemo(() => {
-    const sorted = [...vendors].filter((v) => v.vendor_category !== "fabric");
-    sorted.sort((a, b) => {
-      const pa = (a.vendor_category ?? "production") === "production" ? 0 : 1;
-      const pb = (b.vendor_category ?? "production") === "production" ? 0 : 1;
-      if (pa !== pb) return pa - pb;
-      return a.name.localeCompare(b.name);
-    });
-    return sorted.length > 0 ? sorted : vendors;
-  }, [vendors]);
+  // Only show sewing (production/CMT) vendors in sewing vendor selection
+  const sewingVendors = useMemo(
+    () =>
+      vendors
+        .filter((v) => (v.vendor_category ?? "production") === "production")
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [vendors]
+  );
 
   const items = order.production_order_items ?? [];
 

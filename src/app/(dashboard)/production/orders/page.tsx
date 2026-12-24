@@ -103,37 +103,6 @@ function getPoDenominators(o: PoRow) {
   };
 }
 
-function getPoFabricSummary(o: PoRow): string {
-  const seen = new Map<string, string>();
-  for (const it of o.production_order_items ?? []) {
-    const f = it.fabric_items;
-    if (f?.name) {
-      const k = `${f.name}::${f.color}`;
-      if (!seen.has(k)) seen.set(k, `${f.name} (${f.color})`);
-    }
-  }
-  if (seen.size === 0 && o.fabric_items) {
-    return `${o.fabric_items.name} (${o.fabric_items.color})`;
-  }
-  const vals = Array.from(seen.values());
-  if (vals.length === 0) return "-";
-  if (vals.length === 1) return vals[0];
-  // Group colors under same fabric name if possible
-  const byName = new Map<string, string[]>();
-  for (const it of o.production_order_items ?? []) {
-    const f = it.fabric_items;
-    if (!f?.name) continue;
-    const list = byName.get(f.name) ?? [];
-    if (!list.includes(f.color)) list.push(f.color);
-    byName.set(f.name, list);
-  }
-  if (byName.size === 1) {
-    const [name, colors] = Array.from(byName.entries())[0];
-    return `${name} (${colors.join(", ")})`;
-  }
-  return vals.join(" · ");
-}
-
 function getCanonicalPoStatus(o: PoRow): {
   code: CanonicalStatusCode;
   label: string;
@@ -735,10 +704,12 @@ export default function ProductionOrdersPage() {
                 <tr>
                   <th className="w-9 px-2 py-3" />
                   <th className="text-left px-3 py-3">PO &amp; Tanggal</th>
-                  <th className="text-left px-3 py-3">Kain &amp; Roll</th>
+                  <th className="text-right px-3 py-3">Roll</th>
                   <th className="text-left px-3 py-3">Vendor</th>
                   <th className="text-right px-3 py-3">Cutting</th>
-                  <th className="text-left px-3 py-3 min-w-[175px]">Alokasi / Diterima</th>
+                  <th className="text-right px-3 py-3">Alokasi</th>
+                  <th className="text-right px-3 py-3">Diterima</th>
+                  <th className="text-right px-3 py-3">Sisa</th>
                   <th className="text-left px-3 py-3">Status</th>
                   <th className="text-right px-4 py-3">Aksi</th>
                 </tr>
@@ -746,7 +717,7 @@ export default function ProductionOrdersPage() {
               <tbody className="divide-y divide-border/60">
                 {section.list.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-muted-foreground">
+                    <td colSpan={10} className="px-4 py-8 text-center text-muted-foreground">
                       {section.empty}
                     </td>
                   </tr>
@@ -781,12 +752,11 @@ export default function ProductionOrdersPage() {
                         : st.code === "COMPLETED"
                         ? "Detail"
                         : "Kelola";
-                    const fabricText = getPoFabricSummary(o);
 
                     return (
                       <Fragment key={o.id}>
-                        <tr className="hover:bg-muted/20 transition-colors">
-                          <td className="px-2 py-3 text-center align-top">
+                        <tr className="hover:bg-muted/20 transition-colors whitespace-nowrap">
+                          <td className="px-2 py-3 text-center align-middle">
                             <button
                               type="button"
                               onClick={() =>
@@ -802,7 +772,7 @@ export default function ProductionOrdersPage() {
                               )}
                             </button>
                           </td>
-                          <td className="px-3 py-3 align-top whitespace-nowrap">
+                          <td className="px-3 py-3 align-middle">
                             <div className="font-mono font-bold text-xs text-foreground">
                               {o.po_number}
                             </div>
@@ -820,16 +790,11 @@ export default function ProductionOrdersPage() {
                               </button>
                             </div>
                           </td>
-                          <td className="px-3 py-3 align-top max-w-[240px]">
-                            <div className="font-medium text-foreground truncate" title={fabricText}>
-                              {fabricText}
-                            </div>
-                            <div className="text-[11px] text-muted-foreground tabular-nums mt-0.5">
-                              {d.rollTotal} roll
-                            </div>
+                          <td className="px-3 py-3 align-middle text-right tabular-nums font-medium">
+                            {d.rollTotal} roll
                           </td>
-                          <td className="px-3 py-3 align-top">
-                            <div className="text-[11px] text-muted-foreground whitespace-nowrap">
+                          <td className="px-3 py-3 align-middle">
+                            <div className="text-[11px] text-muted-foreground">
                               Potong:{" "}
                               <span className="text-foreground font-medium">
                                 {o.cutter_vendor?.name ?? "-"}
@@ -861,72 +826,40 @@ export default function ProductionOrdersPage() {
                               )}
                             </div>
                           </td>
-                          <td className="px-3 py-3 align-top text-right whitespace-nowrap">
+                          <td className="px-3 py-3 align-middle text-right tabular-nums">
                             {d.cutTotal > 0 ? (
-                              <span className="font-bold text-amber-600 dark:text-amber-400 tabular-nums">
+                              <span className="font-bold text-amber-600 dark:text-amber-400">
                                 {d.cutTotal} pcs
                               </span>
                             ) : (
                               <span className="text-muted-foreground">Belum</span>
                             )}
                           </td>
-                          <td className="px-3 py-3 align-top">
-                            <div className="space-y-1">
-                              <div className="flex items-center justify-between text-[11px] tabular-nums">
-                                <span className="text-muted-foreground">
-                                  Alokasi:{" "}
-                                  <strong className="text-sky-600 dark:text-sky-400">
-                                    {d.cmtTotal}/{d.cutTotal}
-                                  </strong>
-                                </span>
-                                <span className="font-bold">{d.pct}%</span>
-                              </div>
-                              <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
-                                <div
-                                  className={`h-full rounded-full transition-all duration-300 ${
-                                    d.pct >= 100
-                                      ? "bg-emerald-600"
-                                      : d.good > 0
-                                      ? "bg-emerald-500"
-                                      : d.cmtTotal > 0
-                                      ? "bg-sky-500"
-                                      : "bg-amber-500"
-                                  }`}
-                                  style={{
-                                    width: `${
-                                      d.good > 0
-                                        ? d.pct
-                                        : d.cutTotal > 0 && d.cmtTotal > 0
-                                        ? Math.min(100, Math.round((d.cmtTotal / d.cutTotal) * 100))
-                                        : 0
-                                    }%`,
-                                  }}
-                                />
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setSkuDetailPo(o)}
-                                className="flex items-center justify-between w-full text-[11px] tabular-nums hover:underline"
-                                title="Klik untuk detail penerimaan per SKU"
-                              >
-                                <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                                  Diterima: {d.good}/{d.denom}
-                                  {d.defect > 0 ? ` (${d.defect} def)` : ""}
-                                </span>
-                                <span className="text-rose-600 dark:text-rose-400 font-medium">
-                                  Sisa {d.remaining}
-                                </span>
-                              </button>
-                            </div>
+                          <td className="px-3 py-3 align-middle text-right tabular-nums font-semibold text-sky-600 dark:text-sky-400">
+                            {d.cmtTotal}/{d.cutTotal}
                           </td>
-                          <td className="px-3 py-3 align-top whitespace-nowrap">
+                          <td className="px-3 py-3 align-middle text-right tabular-nums">
+                            <button
+                              type="button"
+                              onClick={() => setSkuDetailPo(o)}
+                              className="font-bold text-emerald-600 dark:text-emerald-400 hover:underline"
+                              title="Klik untuk detail penerimaan per SKU"
+                            >
+                              {d.good}/{d.denom}
+                              {d.defect > 0 ? ` (${d.defect} def)` : ""}
+                            </button>
+                          </td>
+                          <td className="px-3 py-3 align-middle text-right tabular-nums font-semibold text-rose-600 dark:text-rose-400">
+                            {d.remaining}
+                          </td>
+                          <td className="px-3 py-3 align-middle">
                             <span
                               className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] whitespace-nowrap ${st.badgeClass}`}
                             >
                               {st.label}
                             </span>
                           </td>
-                          <td className="px-4 py-3 align-top text-right whitespace-nowrap">
+                          <td className="px-4 py-3 align-middle text-right">
                             <Button
                               size="sm"
                               variant={d.unallocatedTotal > 0 ? "default" : "outline"}
@@ -938,7 +871,7 @@ export default function ProductionOrdersPage() {
                         </tr>
                         {isExpanded && (
                           <tr className="bg-muted/20">
-                            <td colSpan={8} className="px-6 py-3">
+                            <td colSpan={10} className="px-6 py-3">
                               <div className="rounded-xl border border-border bg-background overflow-x-auto">
                                 <table className="w-full text-[11px]">
                                   <thead className="bg-muted/40 border-b border-border text-muted-foreground whitespace-nowrap">
