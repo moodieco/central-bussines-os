@@ -4,11 +4,12 @@ Panduan ini menyiapkan PostgreSQL di **Ubuntu VPS mandiri** langsung dari termin
 
 ---
 
-## Catatan Arsitektur Penting (App ↔ Database)
+## Catatan Arsitektur Penting (App ↔ PostgreSQL Mandiri)
 
-Aplikasi Next.js (`Central_Business-OS`) menggunakan `supabase-js` & `@supabase/ssr` yang berbicara ke REST/Auth API (`NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`).
-- Jika Anda hanya memindahkan **database PostgreSQL** (misal untuk self-hosted PostgreSQL + [Self-Hosted Supabase / PostgREST / GoTrue Docker](https://supabase.com/docs/guides/self-hosting/docker) di VPS), Anda tetap perlu endpoint Supabase/PostgREST/GoTrue yang terhubung ke PostgreSQL VPS tersebut agar `createClient()` & `createAdminClient()` tetap bekerja.
-- Script migrasi [vps-migrate-supabase.sh](file:///Users/fathanfirdaus/Projects/Central_Business-OS/scripts/vps-migrate-supabase.sh) secara otomatis menyiapkan schema `auth` + helper `auth.uid()`/`auth.role()` dan mengimpor UUID user dari `auth.users` sehingga seluruh migrasi `0001` s/d `0012` (termasuk FK `profiles.id -> auth.users(id)`) berjalan mulus tanpa error.
+Aplikasi Next.js (`Central_Business-OS`) kini terhubung **langsung ke PostgreSQL** melalui `pg` (`DATABASE_URL`) dan autentikasi JWT lokal (`AUTH_SECRET` + `auth.users` / `auth.authenticate_user`), tanpa bergantung pada Supabase Cloud, PostgREST, ataupun GoTrue.
+- Cukup isi `DATABASE_URL` dan `AUTH_SECRET` di `.env.local` (atau environment VPS), lalu jalankan `npm run db:migrate` agar migrasi terbaru (termasuk `0014_standalone_postgres_auth.sql`) terpasang.
+- Untuk membuat atau mengatur ulang password akun Owner di database VPS, jalankan `npm run create:owner -- email@perusahaan.com PasswordBaru "Nama Owner"`.
+- Script migrasi [vps-migrate-supabase.sh](file:///Users/fathanfirdaus/Projects/Central_Business-OS-v1/scripts/vps-migrate-supabase.sh) dapat tetap digunakan apabila Anda perlu mengimpor dump awal dari Supabase Cloud ke PostgreSQL VPS.
 
 ---
 

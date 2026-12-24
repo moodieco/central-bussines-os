@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import { createClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/db/server";
 import { requireAppAccess } from "@/lib/core/context";
 import { formatDateTime } from "@/lib/core/format";
 

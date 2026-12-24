@@ -1,4 +1,4 @@
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createAdminClient } from "@/lib/db/server";
 import type { AppKey } from "@/types/domain";
 
 export async function recordAuditLog(params: {

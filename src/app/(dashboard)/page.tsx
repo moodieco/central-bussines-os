@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { QrCode } from "lucide-react";
-import { createClient } from "@/lib/supabase/server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createClient, createAdminClient } from "@/lib/db/server";
 import { requireAppAccess } from "@/lib/core/context";
 import { ROLE_LABELS } from "@/lib/auth/rbac";
 import { DashboardAnalytics } from "@/components/dashboard/DashboardAnalytics";

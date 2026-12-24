@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createClient, createAdminClient } from "@/lib/db/server";
 import { getUserPlatformContext } from "@/lib/core/context";
 import { recordBatchReceipt } from "@/lib/finance/costing";
 

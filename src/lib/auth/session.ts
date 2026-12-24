@@ -1,8 +1,7 @@
 import { cache } from "react";
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, type AuthUserRecord } from "@/lib/db/server";
 import type { UserProfile } from "@/types/domain";
-import type { User } from "@supabase/supabase-js";
 
 export interface UserProfileState {
   hasAuthUser: boolean;
@@ -12,16 +11,16 @@ export interface UserProfileState {
 }
 
 export const getUserProfileState = cache(async (): Promise<UserProfileState> => {
-  const supabase = await createClient();
+  const db = await createClient();
   const {
     data: { user },
-  } = await supabase.auth.getUser();
+  } = await db.auth.getUser();
 
   if (!user) {
     return { hasAuthUser: false, email: null, profile: null, error: null };
   }
 
-  const { data: profile, error } = await supabase
+  const { data: profile, error } = await db
     .from("profiles")
     .select(
       "id, full_name, role, is_active, organization_id, employee_code, created_at, updated_at"
@@ -54,14 +53,13 @@ export async function requireUserProfile(): Promise<UserProfile> {
 }
 
 /**
- * Lightweight auth check — returns the Supabase User without querying
- * the profiles table. Use when you only need to verify authentication
- * (not role/authorization) or when running auth + data queries in parallel.
+ * Lightweight auth check — returns the authenticated User without querying
+ * the profiles table.
  */
-export const getAuthUser = cache(async (): Promise<User | null> => {
-  const supabase = await createClient();
+export const getAuthUser = cache(async (): Promise<AuthUserRecord | null> => {
+  const db = await createClient();
   const {
     data: { user },
-  } = await supabase.auth.getUser();
+  } = await db.auth.getUser();
   return user;
 });

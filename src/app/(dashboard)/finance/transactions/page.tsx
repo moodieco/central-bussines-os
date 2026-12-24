@@ -1,4 +1,4 @@
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createAdminClient } from "@/lib/db/server";
 import { requireAppAccess } from "@/lib/core/context";
 import { PaginationBar } from "@/components/kit/pagination-bar";
 import { FinanceTransactionsManager } from "@/components/finance/FinanceTransactionsManager";

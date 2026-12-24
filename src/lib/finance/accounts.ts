@@ -1,4 +1,4 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { DbClient } from "@/lib/db/server";
 
 export type SupportedFinanceTxType =
   | "income"
@@ -12,7 +12,7 @@ export type SupportedFinanceTxType =
   | "reconciliation";
 
 export async function adjustFinanceAccountBalance(params: {
-  admin: SupabaseClient;
+  admin: DbClient;
   accountId: string;
   delta: number;
 }): Promise<{ ok: true; before: number; after: number; accountName: string } | { ok: false; error: string }> {
@@ -65,7 +65,7 @@ export async function adjustFinanceAccountBalance(params: {
 }
 
 export async function recordLinkedFinanceTransaction(params: {
-  admin: SupabaseClient;
+  admin: DbClient;
   organizationId?: string | null;
   transactionCode: string;
   idempotencyKey?: string | null;

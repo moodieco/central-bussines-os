@@ -1,6 +1,6 @@
 import { cache } from "react";
 import { redirect } from "next/navigation";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createAdminClient } from "@/lib/db/server";
 import { getUserProfileState } from "@/lib/auth/session";
 import { getRolePermissions } from "@/lib/auth/rbac";
 import { CANONICAL_APP_ORDER, DEFAULT_PLATFORM_APPS } from "@/lib/core/apps";

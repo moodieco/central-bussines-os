@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createAdminClient } from "@/lib/db/server";
 import { requireAppAccess } from "@/lib/core/context";
 import { PageHeader } from "@/components/kit/page-header";
 import { DateInputDDMMYY } from "@/components/kit/confirm-dialog";

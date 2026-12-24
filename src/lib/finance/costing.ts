@@ -1,4 +1,4 @@
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createAdminClient } from "@/lib/db/server";
 
 export type CostingMethod = "FIFO" | "WEIGHTED_AVERAGE" | "SPECIFIC_ID";
 

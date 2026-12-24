@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/db/server";
 import { requireAppAccess } from "@/lib/core/context";
 import { StockOutModeWrapper } from "@/components/scanner/StockOutModeWrapper";
 import type { CachedSkuInfo } from "@/lib/scanner/scan-engine";

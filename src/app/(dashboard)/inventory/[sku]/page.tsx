@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, Printer } from "lucide-react";
-import { createClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/db/server";
 import { requireAppAccess } from "@/lib/core/context";
 import { QRCodeImage } from "@/components/qr/QRCodeImage";
 import { formatDateTime } from "@/lib/core/format";

@@ -1,9 +1,202 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { createClient } from "@supabase/supabase-js";
+import pg from "pg";
+
+const { Pool, types } = pg;
+types.setTypeParser(20, (val) => Number(val));
+types.setTypeParser(1700, (val) => Number(val));
+types.setTypeParser(1082, (val) => val);
+types.setTypeParser(1114, (val) => val.replace(" ", "T"));
+types.setTypeParser(1184, (val) => val.replace(" ", "T"));
 
 const ROOT = process.cwd();
+
+function createPgQueryClient(connectionString) {
+  const useSsl = process.env.DATABASE_SSL === "true" || connectionString.includes("sslmode=require");
+  const pool = new Pool({
+    connectionString,
+    ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+  });
+
+  let schemaPromise = null;
+  function getSchema() {
+    if (!schemaPromise) {
+      schemaPromise = pool
+        .query(`
+          SELECT table_name, column_name, udt_name, data_type
+          FROM information_schema.columns
+          WHERE table_schema = 'public'
+        `)
+        .then((res) => {
+          const map = new Map();
+          for (const r of res.rows) {
+            if (!map.has(r.table_name)) map.set(r.table_name, new Map());
+            map.get(r.table_name).set(r.column_name, {
+              udtName: r.udt_name,
+              isArray: r.data_type === "ARRAY",
+            });
+          }
+          return map;
+        });
+    }
+    return schemaPromise;
+  }
+
+  function serialize(schema, table, col, val) {
+    if (val === undefined || val === null) return null;
+    const meta = schema.get(table)?.get(col);
+    if (meta && (meta.udtName === "jsonb" || meta.udtName === "json")) {
+      return typeof val === "string" ? val : JSON.stringify(val);
+    }
+    if (meta && meta.isArray) {
+      return Array.isArray(val) ? val : [val];
+    }
+    if (typeof val === "object" && !(val instanceof Date)) {
+      return JSON.stringify(val);
+    }
+    return val;
+  }
+
+  class QueryBuilder {
+    constructor(table) {
+      this.table = table;
+      this.op = "select";
+      this.cols = "*";
+      this.payload = null;
+      this.conflict = null;
+      this.filters = [];
+      this.orders = [];
+      this.limitVal = null;
+      this.isSingle = false;
+    }
+    select(cols = "*") {
+      this.cols = cols;
+      return this;
+    }
+    upsert(payload, opts = {}) {
+      this.op = "upsert";
+      this.payload = payload;
+      this.conflict = opts.onConflict ?? "id";
+      return this;
+    }
+    update(payload) {
+      this.op = "update";
+      this.payload = payload;
+      return this;
+    }
+    eq(col, val) {
+      this.filters.push({ col, val });
+      return this;
+    }
+    order(col, opts = {}) {
+      this.orders.push({ col, asc: opts.ascending !== false });
+      return this;
+    }
+    limit(n) {
+      this.limitVal = n;
+      return this;
+    }
+    single() {
+      this.isSingle = true;
+      return this;
+    }
+    then(onFulfilled, onRejected) {
+      return this.exec().then(onFulfilled, onRejected);
+    }
+    async exec() {
+      try {
+        const schema = await getSchema();
+        const tbl = `"public"."${this.table}"`;
+        if (this.op === "select") {
+          const params = [];
+          const where = this.filters.length
+            ? "WHERE " +
+              this.filters
+                .map((f) => {
+                  params.push(f.val);
+                  return `"${f.col}" = $${params.length}`;
+                })
+                .join(" AND ")
+            : "";
+          const order = this.orders.length
+            ? "ORDER BY " + this.orders.map((o) => `"${o.col}" ${o.asc ? "ASC" : "DESC"}`).join(", ")
+            : "";
+          const lim = this.limitVal ? `LIMIT ${Number(this.limitVal)}` : "";
+          const res = await pool.query(`SELECT ${this.cols} FROM ${tbl} ${where} ${order} ${lim}`, params);
+          if (this.isSingle) {
+            return res.rows[0]
+              ? { data: res.rows[0], error: null }
+              : { data: null, error: { message: `No row found in ${this.table}` } };
+          }
+          return { data: res.rows, error: null };
+        }
+
+        if (this.op === "upsert") {
+          const rows = Array.isArray(this.payload) ? this.payload : [this.payload];
+          if (rows.length === 0) return { data: [], error: null };
+          const colSet = new Set();
+          for (const r of rows) {
+            for (const k of Object.keys(r)) {
+              if (r[k] !== undefined) colSet.add(k);
+            }
+          }
+          const cols = Array.from(colSet);
+          const params = [];
+          const valGroups = rows.map((r) => {
+            const ph = cols.map((c) => {
+              params.push(serialize(schema, this.table, c, r[c]));
+              return `$${params.length}`;
+            });
+            return `(${ph.join(", ")})`;
+          });
+          const conflictCols = this.conflict.split(",").map((s) => s.trim()).filter(Boolean);
+          const updateCols = cols.filter((c) => !conflictCols.includes(c));
+          const conflictSql =
+            updateCols.length === 0
+              ? `ON CONFLICT (${conflictCols.map((c) => `"${c}"`).join(", ")}) DO NOTHING`
+              : `ON CONFLICT (${conflictCols.map((c) => `"${c}"`).join(", ")}) DO UPDATE SET ${updateCols
+                  .map((c) => `"${c}" = EXCLUDED."${c}"`)
+                  .join(", ")}`;
+          const sql = `INSERT INTO ${tbl} (${cols.map((c) => `"${c}"`).join(", ")}) VALUES ${valGroups.join(", ")} ${conflictSql} RETURNING *`;
+          const res = await pool.query(sql, params);
+          return { data: this.isSingle ? res.rows[0] ?? null : res.rows, error: null };
+        }
+
+        // update
+        const entries = Object.entries(this.payload ?? {}).filter(([, v]) => v !== undefined);
+        if (entries.length === 0) return { data: [], error: null };
+        const params = [];
+        const sets = entries.map(([c, v]) => {
+          params.push(serialize(schema, this.table, c, v));
+          return `"${c}" = $${params.length}`;
+        });
+        const where = this.filters.length
+          ? "WHERE " +
+            this.filters
+              .map((f) => {
+                params.push(f.val);
+                return `"${f.col}" = $${params.length}`;
+              })
+              .join(" AND ")
+          : "";
+        const res = await pool.query(`UPDATE ${tbl} SET ${sets.join(", ")} ${where} RETURNING *`, params);
+        return { data: this.isSingle ? res.rows[0] ?? null : res.rows, error: null };
+      } catch (err) {
+        return { data: null, error: { message: err?.message ?? String(err) } };
+      }
+    }
+  }
+
+  return {
+    from(table) {
+      return new QueryBuilder(table);
+    },
+    async close() {
+      await pool.end();
+    },
+  };
+}
 
 function loadEnv() {
   const envPath = path.join(ROOT, ".env.local");
@@ -194,13 +387,12 @@ function calculateEmployeePayroll(cfg, sessions, schemes) {
 
 async function main() {
   const env = loadEnv();
-  const url = env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !serviceKey) {
-    throw new Error("NEXT_PUBLIC_SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY wajib ada di .env.local");
+  const dbUrl = process.env.DATABASE_URL || env.DATABASE_URL;
+  if (!dbUrl) {
+    throw new Error("DATABASE_URL wajib ada di environment atau .env.local");
   }
 
-  const sb = createClient(url, serviceKey, { auth: { persistSession: false } });
+  const sb = createPgQueryClient(dbUrl);
 
   // 1. Resolve organization & owner user
   const org = must(
@@ -2535,6 +2727,7 @@ async function main() {
   }
 
   console.log("Dummy data seed completed successfully!");
+  await sb.close();
   console.log({
     employees: empRows.length,
     work_sessions: workSessionRows.length,

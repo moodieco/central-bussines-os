@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { Boxes, Loader2 } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -16,20 +15,24 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      const supabase = createClient();
-      const { error: authError } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+        }),
       });
+      const json = await res.json().catch(() => ({}));
 
-      if (authError) {
-        setError("Email atau password salah. Silakan coba lagi.");
+      if (!res.ok) {
+        setError(json.error ?? "Email atau password salah. Silakan coba lagi.");
         return;
       }
 
       window.location.assign("/apps");
     } catch {
-      setError("Terjadi kesalahan koneksi. Periksa konfigurasi Supabase.");
+      setError("Terjadi kesalahan koneksi ke server database.");
     } finally {
       setLoading(false);
     }

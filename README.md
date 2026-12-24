@@ -1,18 +1,34 @@
 # Central Business OS (CBOS)
 
-Platform operasional bisnis terpadu: **Central Control**, **Finance**, **Payroll**, **Production**, dan **Warehouse** (Next.js App Router + TypeScript + Tailwind CSS + Supabase PostgreSQL + PWA).
+Platform operasional bisnis terpadu: **Central Control**, **Finance**, **Payroll**, **Production**, dan **Warehouse** (Next.js App Router + TypeScript + Tailwind CSS + PostgreSQL Mandiri + PWA).
 
-## Setup Lokal
+Aplikasi ini berjalan **100% langsung di atas PostgreSQL** (lokal maupun Ubuntu VPS) tanpa bergantung pada layanan cloud Supabase.
+
+## Setup Lokal & VPS
 
 1. **Install dependencies:**
    ```bash
    npm install
    ```
 2. **Konfigurasi Environment:**
-   Salin `.env.example` menjadi `.env.local` dan isi `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, dan `SUPABASE_SERVICE_ROLE_KEY`.
+   Salin `.env.example` menjadi `.env.local` dan isi:
+   - `DATABASE_URL` — Connection string PostgreSQL (mis. `postgresql://cbos_app:password@127.0.0.1:5432/cbos_prod`)
+   - `AUTH_SECRET` — Secret HMAC untuk cookie sesi (`openssl rand -hex 32`)
+   - `DATABASE_SSL` — `false` untuk PostgreSQL lokal/VPS atau `true` jika memakai SSL
 3. **Jalankan Migrasi Database:**
-   Jalankan seluruh file di `supabase/migrations/` secara berurutan (`0001_warehouse_os.sql` s/d `0013_fabric_roll_and_production_revision.sql`) melalui **Supabase SQL Editor**.
-4. **Jalankan Development Server:**
+   ```bash
+   npm run db:migrate
+   ```
+   *(Atau jalankan seluruh file di `supabase/migrations/` `0001` s/d `0014` secara berurutan melalui `psql`.)*
+4. **Buat Akun Owner Pertama:**
+   ```bash
+   npm run create:owner -- owner@perusahaan.com PasswordKuat123 "Nama Owner"
+   ```
+5. **(Opsional) Seed Data Dummy:**
+   ```bash
+   npm run seed:dummy
+   ```
+6. **Jalankan Development Server:**
    ```bash
    npm run dev
    ```
@@ -23,8 +39,10 @@ Platform operasional bisnis terpadu: **Central Control**, **Finance**, **Payroll
 - `npm run dev` — Jalankan server pengembangan
 - `npm run build` — Build produksi
 - `npm run typecheck` — Pemeriksaan TypeScript (`tsc --noEmit`)
-- `npm run seed:dummy` — Seed data dummy untuk pengujian (`scripts/seed-dummy-data.mjs`)
+- `npm run db:migrate` — Terapkan seluruh migrasi SQL ke PostgreSQL
+- `npm run create:owner -- <email> <password> "<Nama>"` — Buat/reset akun Owner
+- `npm run seed:dummy` — Seed data dummy ke PostgreSQL
 
 ## Dokumentasi Tambahan
 
-- Panduan migrasi database Supabase ke VPS mandiri: [docs/VPS_MIGRATION_MACBOOK.md](docs/VPS_MIGRATION_MACBOOK.md)
+- Panduan migrasi & backup PostgreSQL di Ubuntu VPS: [docs/VPS_MIGRATION_MACBOOK.md](docs/VPS_MIGRATION_MACBOOK.md)

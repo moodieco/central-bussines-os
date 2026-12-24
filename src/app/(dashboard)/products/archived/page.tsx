@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/db/server";
 import { requireAppAccess } from "@/lib/core/context";
 import {
   ArchivedProductsManager,
@@ -51,7 +51,7 @@ export default async function ArchivedProductsPage() {
 
     rows = (fallback.data ?? []).map((p) => {
       const variants = p.product_variants ?? [];
-      const totalStock = variants.reduce((sum, v) => {
+      const totalStock = variants.reduce((sum: number, v: { inventory_balances?: { available_qty?: number } | Array<{ available_qty?: number }> }) => {
         const b = Array.isArray(v.inventory_balances)
           ? v.inventory_balances[0]
           : v.inventory_balances;
@@ -71,7 +71,7 @@ export default async function ArchivedProductsPage() {
   } else {
     rows = (data ?? []).map((p) => {
       const variants = p.product_variants ?? [];
-      const totalStock = variants.reduce((sum, v) => {
+      const totalStock = variants.reduce((sum: number, v: { inventory_balances?: { available_qty?: number } | Array<{ available_qty?: number }> }) => {
         const b = Array.isArray(v.inventory_balances)
           ? v.inventory_balances[0]
           : v.inventory_balances;

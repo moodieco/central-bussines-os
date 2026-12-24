@@ -1,5 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createClient, createAdminClient } from "@/lib/db/server";
 import { requireAppAccess } from "@/lib/core/context";
 import { StockInModeWrapper } from "@/components/stock-in/StockInModeWrapper";
 import type { WarehousePoRow } from "@/components/stock-in/WarehouseProductionReceivingTable";
@@ -192,7 +191,7 @@ export default async function StockInPage() {
       notes: t.notes,
       created_at: t.created_at,
       user_name: prof?.full_name ?? "-",
-      items: (t.stock_in_items ?? []).map((it) => {
+      items: (t.stock_in_items ?? []).map((it: { quantity: number; product_variants?: { sku?: string; products?: { name?: string } | Array<{ name?: string }> } | Array<{ sku?: string; products?: { name?: string } | Array<{ name?: string }> }> }) => {
         const pv = Array.isArray(it.product_variants)
           ? it.product_variants[0]
           : it.product_variants;

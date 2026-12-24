@@ -1,4 +1,4 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { DbClient } from "@/lib/db/server";
 
 export interface AutoSuratJalanItemInput {
   item_name: string;
@@ -11,7 +11,7 @@ export interface AutoSuratJalanItemInput {
 }
 
 export interface AutoSuratJalanInput {
-  admin: SupabaseClient;
+  admin: DbClient;
   orgId: string;
   branchId?: string | null;
   userId: string;

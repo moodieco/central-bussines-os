@@ -45,7 +45,6 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
 import { getNavItemsForRole, NAV_ITEMS, ROLE_LABELS } from "@/lib/auth/rbac";
 import {
   CONTROL_NAV_ITEMS,
@@ -347,8 +346,7 @@ export function AppShell({
   }, [accessibleApps, cmdQuery, profile.role, userPermissions]);
 
   async function handleLogout() {
-    const supabase = createClient();
-    await supabase.auth.signOut();
+    await fetch("/api/auth/logout", { method: "POST" });
     router.push("/login");
     router.refresh();
   }
