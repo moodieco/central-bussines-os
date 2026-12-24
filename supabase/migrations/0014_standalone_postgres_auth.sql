@@ -56,6 +56,7 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = auth, public, pg_temp
 AS $$
+#variable_conflict use_column
 DECLARE
   v_user record;
 BEGIN
@@ -99,6 +100,7 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = auth, public, pg_temp
 AS $$
+#variable_conflict use_column
 DECLARE
   v_id uuid := gen_random_uuid();
   v_email text := lower(trim(p_email));
